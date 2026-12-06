@@ -1,0 +1,154 @@
+# weewx-sunsynk
+
+A [WeeWX](https://weewx.com) extension that reads a **Sunsynk / Deye
+single-phase hybrid inverter** directly over its **RS485 Modbus** port. It
+needs no cloud account, WiFi dongle, MQTT broker or Solar Assistant.
+
+It does two things:
+
+1. **Writes `solar_data.json`** in the same layout that
+   [Solar Assistant](https://solar-assistant.io) produces, so skins and pages
+   built for Solar Assistant data (for example
+   [DivumWX](https://github.com/Millardiang/weewx-divumwx)) work unchanged.
+2. **Adds the readings to WeeWX LOOP packets**, so PV power, battery state
+   of charge, daily energy totals and so on can be archived, graphed and used
+   in any skin like any other WeeWX observation.
+
+```
+ Inverter ──RS485──▶ USB adapter ──▶ WeeWX + weewx-sunsynk ──▶ solar_data.json ──▶ skin / web page
+                                                        └──▶ LOOP packets ──▶ database / reports
+```
+
+## Features
+
+* Direct Modbus RTU over RS485: read-only, never writes to the inverter
+* 30+ readings: PV strings, grid, load (essential/non-essential), battery,
+  temperatures, daily energy totals, running state, work mode
+* Drop-in Solar Assistant–compatible JSON, written atomically every poll
+* Health tracking: `connected: false` when the inverter stops answering,
+  with automatic recovery and reconnection
+* Polls in its own thread, so a missing inverter never blocks WeeWX
+* Proper WeeWX unit groups (W, V, A, Hz, %, temperature conversion)
+* Installs with `weectl extension install`
+
+## Requirements
+
+* WeeWX 5.x (4.x should work but is untested)
+* Python 3.9+
+* `pymodbus` 3.x and `pyserial`, installed in WeeWX's Python environment
+* USB-RS485 adapter and a cable wired for Sunsynk/Deye. See
+  **[docs/hardware.md](docs/hardware.md)**.
+* A single-phase Sunsynk / Deye hybrid inverter (three-phase is not supported)
+
+## Installation
+
+### 1. Wire it up
+
+Connect the adapter to the inverter's RS485 port and set the inverter's
+Modbus ID to 1. Full details are in [docs/hardware.md](docs/hardware.md).
+
+### 2. Install the Python dependencies
+
+Install into the same Python that runs WeeWX:
+
+```bash
+# pip / venv install of WeeWX
+source ~/weewx-venv/bin/activate
+pip install "pymodbus>=3.0" pyserial
+
+# Debian/apt install of WeeWX
+sudo pip3 install --break-system-packages "pymodbus>=3.0" pyserial
+```
+
+### 3. Give WeeWX access to the serial port
+
+```bash
+ps -o user= -C weewxd                 # which user runs WeeWX?
+sudo usermod -aG dialout <that-user>
+```
+
+### 4. Test the connection (WeeWX stopped)
+
+```bash
+python3 bin/user/sunsynk_modbus.py --port /dev/ttyUSB0 --once
+```
+
+You should see the inverter serial number followed by live readings.
+
+### 5. Install the extension
+
+```bash
+weectl extension install https://github.com/Millardiang/weewx-sunsynk/archive/refs/heads/main.zip
+# or from a downloaded zip / unpacked folder:
+weectl extension install weewx-sunsynk.zip
+```
+
+Then edit the new `[SunsynkModbus]` section of `weewx.conf`. At minimum,
+check `port`, and set `json_path` if your skin expects the file somewhere
+other than `HTML_ROOT/jsondata/solar_data.json`:
+
+```ini
+[SunsynkModbus]
+    port = /dev/serial/by-id/usb-FTDI_FT232R_USB_UART_XXXXXXXX-if00-port0
+    modbus_id = 1
+    json_path = /var/www/html/divumwx/jsondata/solar_data.json
+```
+
+Restart WeeWX:
+
+```bash
+sudo systemctl restart weewx
+```
+
+and check the log for `inverter data online`.
+
+### Manual installation
+
+1. Copy `bin/user/sunsynk_modbus.py` to WeeWX's user directory
+   (`~/weewx-data/bin/user/` for pip installs, `/etc/weewx/bin/user/` for
+   Debian packages).
+2. Add the `[SunsynkModbus]` section from
+   [examples/weewx.conf.example](examples/weewx.conf.example) to `weewx.conf`.
+3. Append `user.sunsynk_modbus.SunsynkModbusService` to
+   `[Engine] [[Services]] data_services`.
+4. Restart WeeWX.
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [docs/hardware.md](docs/hardware.md) | Adapter, cable pinout, inverter port and settings, permissions |
+| [docs/configuration.md](docs/configuration.md) | All options, LOOP packets, units, database columns, templates |
+| [docs/json-format.md](docs/json-format.md) | `solar_data.json` structure and topic list, with PHP/JS/Python examples |
+| [docs/registers.md](docs/registers.md) | Modbus register map, scaling and sign conventions |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | Common problems and fixes |
+
+## Uninstall
+
+```bash
+weectl extension uninstall sunsynk
+```
+
+## Related
+
+A standalone version that doesn't need WeeWX (command-line tool and systemd
+service, writing the same JSON and optionally publishing to MQTT) is
+available as [**sunsynk-modbus**](https://github.com/Millardiang/sunsynk-modbus).
+
+## Credits
+
+* Register map: community work in [kellerza/sunsynk](https://github.com/kellerza/sunsynk)
+  and [powerforum.co.za](https://powerforum.co.za/)
+* Wiring and inverter settings: [Solar Assistant help pages](https://solar-assistant.io/help)
+* JSON layout follows Solar Assistant's MQTT topic naming so existing skins keep working.
+  This project is not affiliated with Solar Assistant, Sunsynk or Deye.
+
+## Author
+
+Ian G Millard ([@Millardiang](https://github.com/Millardiang)), ianmillard@icloud.com
+
+Bug reports and suggestions: https://github.com/Millardiang/weewx-sunsynk/issues
+
+## Licence
+
+Copyright © 2026 Ian G Millard. GNU General Public License v3.0. See [LICENSE](LICENSE).

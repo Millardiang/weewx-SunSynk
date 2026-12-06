@@ -1,0 +1,42 @@
+# weewx-sunsynk: add to weewx.conf (the installer does this for you)
+
+[SunsynkModbus]
+    enable = true
+    # USB-RS485 adapter. A /dev/serial/by-id/... path survives reboots.
+    port = /dev/ttyUSB0
+    # Inverter: Advanced > Parallel > Modbus SN
+    modbus_id = 1
+    baudrate = 9600
+    timeout = 3
+    # Seconds between inverter reads
+    poll_interval = 10
+    # Seconds without a good read before data is treated as stale
+    stale_after = 60
+    # Default: HTML_ROOT/jsondata/solar_data.json. Use "none" to disable the file.
+    json_path = /var/www/html/divumwx/jsondata/solar_data.json
+    # Add readings to LOOP packets
+    update_loop = true
+    # Optional: only these fields go into LOOP packets
+    # loop_fields = pv_power, battery_soc, battery_power, grid_power, load_power, pv_energy_today
+
+[Accumulator]
+    # Daily counters: keep the latest value in each archive record
+    [[pv_energy_today]]
+        extractor = last
+    [[grid_import_today]]
+        extractor = last
+    [[grid_export_today]]
+        extractor = last
+    [[battery_charge_today]]
+        extractor = last
+    [[battery_discharge_today]]
+        extractor = last
+    [[load_energy_today]]
+        extractor = last
+    [[battery_soc]]
+        extractor = last
+
+[Engine]
+    [[Services]]
+        # append to your existing list
+        data_services = user.sunsynk_modbus.SunsynkModbusService
