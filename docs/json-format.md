@@ -18,7 +18,7 @@ file.
   "packet_count": 34,
   "unique_topics": 30,
   "serial": "2207123456",
-  "source": "weewx-sunsynk 1.0.0 /dev/ttyUSB0 id 1",
+  "source": "weewx-sunsynk 1.2.0 /dev/ttyUSB0 id 1",
   "data": {
     "solar_assistant/inverter_1/pv_power/state": {
       "value": 2300,
@@ -81,6 +81,10 @@ A full sample is in [`examples/solar_data.example.json`](../examples/solar_data.
 
 Values in the JSON file are always in these units. The WeeWX unit system
 doesn't affect them.
+
+The lifetime totals and the grid-connected/problem flags have no Solar
+Assistant topic, so they're not in this file. They are available in WeeWX
+LOOP packets and on MQTT.
 
 ## Reading it
 

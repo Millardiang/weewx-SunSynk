@@ -13,6 +13,9 @@ on every poll:
 | 2 | 150 – 199 |
 | 3 | 244 |
 
+(Same three reads as before. The lifetime totals and grid status below sit
+inside these blocks, so they add no extra Modbus traffic.)
+
 The serial number (registers 3–7, ASCII) is read once at start-up as a
 connection check.
 
@@ -36,6 +39,8 @@ Sign conventions match Solar Assistant:
 | `grid_power` | 169 | signed | W | + import / − export |
 | `grid_ct_power` | 172 | signed | W | External CT reading |
 | `grid_ld_power` | 167 | signed | W | Inverter grid-port power |
+| `grid_import_power` | 169 | max(0, x) | W | Import only, 0 when exporting |
+| `grid_export_power` | 169 | max(0, −x) | W | Export only, 0 when importing |
 | `grid_voltage` | 150 | ÷10 | V | |
 | `grid_frequency` | 79 | ÷100 | Hz | |
 | `inverter_power` | 175 | signed | W | Inverter output |
@@ -55,10 +60,20 @@ Sign conventions match Solar Assistant:
 | `battery_charge_today` | 70 | ÷10 | kWh | |
 | `battery_discharge_today` | 71 | ÷10 | kWh | |
 | `load_energy_today` | 84 | ÷10 | kWh | |
+| `pv_energy_total` | 96 + 97 | 32-bit ÷10 | kWh | Lifetime |
+| `grid_import_total` | 78 + 80 | 32-bit ÷10 | kWh | Lifetime (79 is frequency) |
+| `grid_export_total` | 81 + 82 | 32-bit ÷10 | kWh | Lifetime |
+| `battery_charge_total` | 72 + 73 | 32-bit ÷10 | kWh | Lifetime |
+| `battery_discharge_total` | 74 + 75 | 32-bit ÷10 | kWh | Lifetime |
+| `load_energy_total` | 85 + 86 | 32-bit ÷10 | kWh | Lifetime |
+| `grid_connected` | 194 | ≠ 0 | true/false | Grid connected status |
+| `problem` | 59 | 3 or 4 | true/false | Inverter in Alarm or Fault |
 | `running_state` | 59 | code | – | 0 Standby, 1 Self-test, 2 Normal, 3 Alarm, 4 Fault |
 | `device_mode` | 59 | text | – | Text form of `running_state` |
 | `work_mode_code` | 244 | code | – | 0, 1 or 2 |
 | `work_mode` | 244 | text | – | 0 Selling first, 1 Zero export to load, 2 Zero export to CT |
+
+32-bit totals are stored low word first: value = (low + high × 65536) ÷ 10.
 
 ## Derived values
 
@@ -86,7 +101,10 @@ with the model, firmware version and the output of `--once`.
 
 ## Sources
 
-The register map follows the community-maintained definitions used by
+The lifetime-total registers are cross-checked against the field table of
+[sunsniff](https://docs.rs/crate/sunsniff/latest/source/fields.csv), and
+register 194 against community ESPHome configurations. The register map
+follows the community-maintained definitions used by
 [kellerza/sunsynk](https://github.com/kellerza/sunsynk) (Home Assistant
 add-on) and discussions on [powerforum.co.za](https://powerforum.co.za/).
 Wiring guidance follows the

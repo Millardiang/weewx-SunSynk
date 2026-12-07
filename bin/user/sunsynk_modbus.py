@@ -16,7 +16,9 @@ A background thread polls the inverter every ``poll_interval`` seconds and
     skins written for Solar Assistant (e.g. DivumWX) work unchanged, and
   * optionally adds the readings to WeeWX LOOP packets, so any database
     columns with matching names (``pv_power``, ``pv_energy_today``, ...) are
-    filled in automatically.
+    filled in automatically, and
+  * optionally publishes to MQTT with Home Assistant discovery, so the inverter
+    appears in Home Assistant as a device with all its sensors (needs paho-mqtt).
 
 Configuration (weewx.conf)::
 
@@ -32,6 +34,13 @@ Configuration (weewx.conf)::
         update_loop = true
         # loop_fields = pv_power, battery_soc, pv_energy_today   # default: all
 
+        [[MQTT]]                     # optional: MQTT + Home Assistant discovery
+            enable = false
+            host = 192.168.1.20
+            username = sunsynk
+            password = secret
+            ha_discovery = true
+
     [Engine]
         [[Services]]
             data_services = ..., user.sunsynk_modbus.SunsynkModbusService
@@ -42,6 +51,7 @@ https://github.com/Millardiang/weewx-sunsynk
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
@@ -57,7 +67,7 @@ except ImportError:  # allows standalone testing without WeeWX
     weewx = None
     StdService = object
 
-VERSION = "1.0.0"
+VERSION = "1.2.0"
 log = logging.getLogger(__name__)
 
 
@@ -74,6 +84,22 @@ def s16(v):
 def temp(v):
     """Inverter temperature encoding: (raw - 1000) / 10 degC."""
     return round((v - 1000) / 10, 1)
+
+
+def u32(r, lo, hi):
+    """32-bit unsigned value from two registers, low word first."""
+    return r[lo] + (r[hi] << 16)
+
+
+# Lifetime energy counters: 32-bit, low word first, 0.1 kWh
+TOTAL_REGISTERS = {
+    "pv_energy_total":          (96, 97),
+    "grid_import_total":        (78, 80),
+    "grid_export_total":        (81, 82),
+    "battery_charge_total":     (72, 73),
+    "battery_discharge_total":  (74, 75),
+    "load_energy_total":        (85, 86),
+}
 
 
 # Blocks of registers read on every poll: (start, count)
@@ -93,7 +119,8 @@ def decode(r):
     # Non-essential (grid-side) load: what the CT sees minus what the inverter's
     # grid port is doing. Derived, not a native register.
     non_essential = max(0, s16(r[172]) - s16(r[167]))
-    return {
+    grid = s16(r[169])
+    d = {
         "pv1_power":                r[186],
         "pv2_power":                r[187],
         "pv_power":                 r[186] + r[187],
@@ -101,7 +128,9 @@ def decode(r):
         "pv1_current":              r[110] / 10,
         "pv2_voltage":              r[111] / 10,
         "pv2_current":              r[112] / 10,
-        "grid_power":               s16(r[169]),
+        "grid_power":               grid,
+        "grid_import_power":        max(0, grid),
+        "grid_export_power":        max(0, -grid),
         "grid_ct_power":            s16(r[172]),
         "grid_ld_power":            s16(r[167]),
         "grid_voltage":             r[150] / 10,
@@ -127,14 +156,20 @@ def decode(r):
         "device_mode":              RUNNING_STATE.get(r[59], "Unknown (%d)" % r[59]),
         "work_mode_code":           r[244],
         "work_mode":                WORK_MODE.get(r[244], "Unknown (%d)" % r[244]),
+        "grid_connected":           r[194] != 0,
+        "problem":                  r[59] in (3, 4),   # Alarm or Fault
     }
+    for name, (lo, hi) in TOTAL_REGISTERS.items():
+        d[name] = round(u32(r, lo, hi) / 10, 1)
+    return d
 
 
 # WeeWX unit groups. Only groups whose unit is the same in every WeeWX unit
 # system are registered, plus temperatures (converted per packet). Energy
-# fields stay unregistered raw kWh (WeeWX's group_energy is watt-hours).
+# fields (*_today, *_total) stay unregistered raw kWh (group_energy is Wh).
 OBS_GROUPS = {
     "group_power": ("pv1_power", "pv2_power", "pv_power", "grid_power", "grid_ct_power",
+                    "grid_import_power", "grid_export_power",
                     "grid_ld_power", "inverter_power", "load_power_essential",
                     "load_power_non_essential", "load_power", "battery_power"),
     "group_volt": ("pv1_voltage", "pv2_voltage", "grid_voltage", "battery_voltage"),
@@ -238,6 +273,310 @@ def atomic_write_json(path, doc):
         raise
 
 
+# ============================================ Home Assistant MQTT discovery ==
+
+PROJECT_URL = "https://github.com/Millardiang/weewx-sunsynk"
+
+# field: (friendly name, device_class, state_class, unit, precision, category)
+#   category: None = main entity, "diagnostic" = shown under Diagnostics
+P, E, M, TI = "power", "energy", "measurement", "total_increasing"
+SENSORS = {
+    # PV
+    "pv_power":                 ("PV power", P, M, "W", 0, None),
+    "pv1_power":                ("PV1 power", P, M, "W", 0, None),
+    "pv2_power":                ("PV2 power", P, M, "W", 0, None),
+    "pv1_voltage":              ("PV1 voltage", "voltage", M, "V", 1, "diagnostic"),
+    "pv1_current":              ("PV1 current", "current", M, "A", 1, "diagnostic"),
+    "pv2_voltage":              ("PV2 voltage", "voltage", M, "V", 1, "diagnostic"),
+    "pv2_current":              ("PV2 current", "current", M, "A", 1, "diagnostic"),
+    # Grid
+    "grid_power":               ("Grid power", P, M, "W", 0, None),
+    "grid_import_power":        ("Grid import power", P, M, "W", 0, None),
+    "grid_export_power":        ("Grid export power", P, M, "W", 0, None),
+    "grid_ct_power":            ("Grid CT power", P, M, "W", 0, "diagnostic"),
+    "grid_ld_power":            ("Grid inverter-port power", P, M, "W", 0, "diagnostic"),
+    "grid_voltage":             ("Grid voltage", "voltage", M, "V", 1, None),
+    "grid_frequency":           ("Grid frequency", "frequency", M, "Hz", 2, None),
+    # Load / inverter
+    "load_power":               ("Load power", P, M, "W", 0, None),
+    "load_power_essential":     ("Essential load power", P, M, "W", 0, None),
+    "load_power_non_essential": ("Non-essential load power", P, M, "W", 0, None),
+    "inverter_power":           ("Inverter power", P, M, "W", 0, None),
+    # Battery
+    "battery_soc":              ("Battery SOC", "battery", M, "%", 0, None),
+    "battery_power":            ("Battery power", P, M, "W", 0, None),
+    "battery_voltage":          ("Battery voltage", "voltage", M, "V", 2, None),
+    "battery_current":          ("Battery current", "current", M, "A", 1, None),
+    "battery_temperature":      ("Battery temperature", "temperature", M, "°C", 1, None),
+    # Inverter temperatures
+    "dc_temperature":           ("Inverter DC temperature", "temperature", M, "°C", 1, "diagnostic"),
+    "ac_temperature":           ("Inverter AC temperature", "temperature", M, "°C", 1, "diagnostic"),
+    # Energy today (reset at midnight)
+    "pv_energy_today":          ("PV energy today", E, TI, "kWh", 1, None),
+    "grid_import_today":        ("Grid import today", E, TI, "kWh", 1, None),
+    "grid_export_today":        ("Grid export today", E, TI, "kWh", 1, None),
+    "battery_charge_today":     ("Battery charge today", E, TI, "kWh", 1, None),
+    "battery_discharge_today":  ("Battery discharge today", E, TI, "kWh", 1, None),
+    "load_energy_today":        ("Load energy today", E, TI, "kWh", 1, None),
+    # Lifetime totals (best for the Energy dashboard)
+    "pv_energy_total":          ("PV energy total", E, TI, "kWh", 1, None),
+    "grid_import_total":        ("Grid import total", E, TI, "kWh", 1, None),
+    "grid_export_total":        ("Grid export total", E, TI, "kWh", 1, None),
+    "battery_charge_total":     ("Battery charge total", E, TI, "kWh", 1, None),
+    "battery_discharge_total":  ("Battery discharge total", E, TI, "kWh", 1, None),
+    "load_energy_total":        ("Load energy total", E, TI, "kWh", 1, None),
+    # Status
+    "device_mode":              ("Device mode", None, None, None, None, None),
+    "work_mode":                ("Work mode", None, None, None, None, None),
+    "running_state":            ("Running state code", None, None, None, None, "diagnostic"),
+    "work_mode_code":           ("Work mode code", None, None, None, None, "diagnostic"),
+}
+
+# field: (friendly name, device_class)
+BINARY_SENSORS = {
+    "grid_connected":           ("Grid connected", "connectivity"),
+    "problem":                  ("Problem", "problem"),
+}
+
+ICONS = {
+    "pv_power": "mdi:solar-power", "pv1_power": "mdi:solar-panel", "pv2_power": "mdi:solar-panel",
+    "pv_energy_today": "mdi:solar-power-variant", "pv_energy_total": "mdi:solar-power-variant",
+    "grid_power": "mdi:transmission-tower", "grid_import_power": "mdi:transmission-tower-import",
+    "grid_export_power": "mdi:transmission-tower-export", "load_power": "mdi:home-lightning-bolt",
+    "load_power_essential": "mdi:home-lightning-bolt", "load_power_non_essential": "mdi:home-export-outline",
+    "inverter_power": "mdi:sine-wave", "device_mode": "mdi:state-machine", "work_mode": "mdi:cog",
+}
+
+
+def slug(text):
+    return re.sub(r"[^a-z0-9_]+", "_", str(text).lower()).strip("_") or "sunsynk"
+
+
+def node_id_for(serial):
+    return "sunsynk_" + slug(serial or "unknown")
+
+
+def components(serial, entity_prefix="sunsynk", fields=None):
+    """{component_id: config} for every entity, for the device's "cmps" block."""
+    node_id = node_id_for(serial)
+    prefix = slug(entity_prefix)
+    wanted = set(fields) if fields is not None else None
+    cmps = {}
+
+    for field, (name, dclass, sclass, unit, precision, category) in SENSORS.items():
+        if wanted is not None and field not in wanted:
+            continue
+        cfg = {
+            "p": "sensor",
+            "name": name,
+            "unique_id": "%s_%s" % (node_id, field),
+            "default_entity_id": "sensor.%s_%s" % (prefix, field),
+            "value_template": "{{ value_json.%s }}" % field,
+        }
+        if dclass:
+            cfg["device_class"] = dclass
+        if sclass:
+            cfg["state_class"] = sclass
+        if unit:
+            cfg["unit_of_measurement"] = unit
+        if precision is not None:
+            cfg["suggested_display_precision"] = precision
+        if category:
+            cfg["entity_category"] = category
+        if field in ICONS:
+            cfg["icon"] = ICONS[field]
+        cmps[field] = cfg
+
+    for field, (name, dclass) in BINARY_SENSORS.items():
+        if wanted is not None and field not in wanted:
+            continue
+        cmps[field] = {
+            "p": "binary_sensor",
+            "name": name,
+            "unique_id": "%s_%s" % (node_id, field),
+            "default_entity_id": "binary_sensor.%s_%s" % (prefix, field),
+            "value_template": "{{ 'ON' if value_json.%s else 'OFF' }}" % field,
+            "device_class": dclass,
+        }
+    return cmps
+
+
+def device_discovery(serial, state_topic, status_topic, discovery_prefix="homeassistant",
+                     device_name="Sunsynk Inverter", entity_prefix="sunsynk",
+                     software="weewx-sunsynk", version=VERSION, url=PROJECT_URL,
+                     fields=None):
+    """Return (topic, payload) for Home Assistant device-based discovery.
+
+    One retained message describes the whole device:
+        <discovery_prefix>/device/sunsynk_<serial>/config
+    State topic and availability are shared by every component.
+    """
+    node_id = node_id_for(serial)
+    payload = {
+        "dev": {
+            "identifiers": [node_id],
+            "name": device_name,
+            "manufacturer": "Sunsynk / Deye",
+            "model": "Single-phase hybrid inverter",
+            "serial_number": serial,
+            "sw_version": "%s %s" % (software, version),
+        },
+        "o": {"name": software, "sw_version": version, "support_url": url},
+        "state_topic": state_topic,
+        "availability": [{"topic": status_topic,
+                          "payload_available": "online",
+                          "payload_not_available": "offline"}],
+        "cmps": components(serial, entity_prefix, fields),
+    }
+    return "%s/device/%s/config" % (discovery_prefix, node_id), payload
+
+
+# --- migration from 1.1.0, which used one discovery topic per entity ---------
+
+MIGRATE_PAYLOAD = '{"migrate_discovery": true}'
+
+
+def legacy_topic_filter(serial, discovery_prefix="homeassistant"):
+    """MQTT filter matching the old single-component topics for this inverter."""
+    return "%s/+/%s/+/config" % (discovery_prefix, node_id_for(serial))
+
+
+def is_legacy_topic(topic, serial, discovery_prefix="homeassistant"):
+    parts = topic.split("/")
+    return (len(parts) == 5 and parts[0] == discovery_prefix
+            and parts[1] in ("sensor", "binary_sensor")
+            and parts[2] == node_id_for(serial) and parts[4] == "config")
+
+
+# ==================================================================== MQTT ==
+
+class MqttPublisher(object):
+    """Publishes readings to MQTT, with Home Assistant discovery.
+
+    Topics (prefix defaults to "sunsynk"):
+      <prefix>/state      JSON of all readings, after every good poll
+      <prefix>/status     "online" / "offline", retained, with last-will
+      homeassistant/device/sunsynk_<serial>/config
+                          Home Assistant device discovery, retained (ha_discovery = true)
+    """
+
+    def __init__(self, host="localhost", port=1883, username=None, password=None,
+                 prefix="sunsynk", client_id="weewx-sunsynk", tls=False, retain=False,
+                 ha_discovery=True, discovery_prefix="homeassistant",
+                 device_name="Sunsynk Inverter", entity_prefix=None):
+        import paho.mqtt.client as mqtt  # ImportError handled by the caller
+        self.host, self.port = host, int(port)
+        self.prefix = prefix.rstrip("/")
+        self.state_topic = self.prefix + "/state"
+        self.status_topic = self.prefix + "/status"
+        self.retain = retain
+        self.ha_discovery = ha_discovery
+        self.discovery_prefix = discovery_prefix.rstrip("/")
+        self.device_name = device_name
+        self.entity_prefix = entity_prefix or self.prefix.replace("/", "_")
+        self._online = None
+        self._discovery_needed = True
+        self._serial = None
+        # migration of 1.1.0's per-entity discovery topics (done once per run)
+        self._legacy_checked = False
+        self._legacy_sub_at = None
+        self._legacy_filter = None
+        self._legacy_topics = set()
+        try:
+            self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
+        except AttributeError:  # paho-mqtt < 2.0
+            self.client = mqtt.Client(client_id=client_id)
+        if username:
+            self.client.username_pw_set(username, password)
+        if tls:
+            self.client.tls_set()
+        self.client.will_set(self.status_topic, "offline", qos=1, retain=True)
+        self.client.on_connect = self._on_connect
+        self.client.on_message = self._on_message
+        self.client.reconnect_delay_set(min_delay=1, max_delay=60)
+
+    def _on_connect(self, client, userdata, flags, rc, *args):
+        log.info("MQTT connected to %s:%s", self.host, self.port)
+        self._online = None
+        self._discovery_needed = True
+        if self.ha_discovery:
+            client.subscribe(self.discovery_prefix + "/status", qos=1)
+            if self._legacy_filter and not self._legacy_checked:
+                client.subscribe(self._legacy_filter, qos=1)
+                self._legacy_sub_at = time.time()
+
+    def _on_message(self, client, userdata, msg):
+        if msg.topic == self.discovery_prefix + "/status" and msg.payload.strip() == b"online":
+            log.info("Home Assistant came online; re-sending discovery")
+            self._discovery_needed = True
+        elif self._serial and is_legacy_topic(msg.topic, self._serial, self.discovery_prefix):
+            body = msg.payload.decode(errors="replace").strip()
+            if body and body != MIGRATE_PAYLOAD:
+                self._legacy_topics.add(msg.topic)
+            else:
+                self._legacy_topics.discard(msg.topic)
+
+    def start(self):
+        self.client.connect_async(self.host, self.port, keepalive=60)
+        self.client.loop_start()
+
+    def send_discovery(self, serial):
+        topic, payload = device_discovery(serial, self.state_topic, self.status_topic,
+                                          self.discovery_prefix, self.device_name,
+                                          self.entity_prefix)
+        self.client.publish(topic, json.dumps(payload, ensure_ascii=False), qos=1, retain=True)
+        log.info("published Home Assistant device discovery (%d entities) to %s",
+                 len(payload["cmps"]), topic)
+
+    def _discovery_step(self, serial):
+        """Send discovery when due; True once sent. The first time, migrate any
+        per-entity topics left by 1.1.0 using Home Assistant's procedure."""
+        if not self._legacy_checked:
+            if self._legacy_sub_at is None:
+                self._serial = serial
+                self._legacy_filter = legacy_topic_filter(serial, self.discovery_prefix)
+                self.client.subscribe(self._legacy_filter, qos=1)
+                self._legacy_sub_at = time.time()
+                return False  # give retained messages a moment to arrive
+            if time.time() - self._legacy_sub_at < 2:
+                return False
+            old = sorted(self._legacy_topics)
+            if old:
+                log.info("migrating %d per-entity discovery topics to device discovery", len(old))
+                for t in old:
+                    self.client.publish(t, MIGRATE_PAYLOAD, qos=1, retain=True)
+            self.send_discovery(serial)
+            for t in old:
+                self.client.publish(t, "", qos=1, retain=True)
+            self.client.unsubscribe(self._legacy_filter)
+            self._legacy_checked = True
+            return True
+        self.send_discovery(serial)
+        return True
+
+    def publish(self, readings, connected, last_good, serial):
+        if self.ha_discovery and self._discovery_needed and serial and self.client.is_connected():
+            if self._discovery_step(serial):
+                self._discovery_needed = False
+                self._online = None
+        online = "online" if connected else "offline"
+        if online != self._online:
+            self.client.publish(self.status_topic, online, qos=1, retain=True)
+            self._online = online
+        if connected:
+            payload = {"dateTime": int(last_good), "serial": serial}
+            payload.update(readings)
+            self.client.publish(self.state_topic, json.dumps(payload), retain=self.retain)
+
+    def stop(self):
+        try:
+            self.client.publish(self.status_topic, "offline", qos=1, retain=True).wait_for_publish(2)
+        except Exception:
+            pass
+        self.client.loop_stop()
+        self.client.disconnect()
+
+
 # ================================================================== Poller ==
 
 class SunsynkPoller(object):
@@ -245,7 +584,7 @@ class SunsynkPoller(object):
 
     def __init__(self, port="/dev/ttyUSB0", modbus_id=1, baudrate=9600,
                  poll_interval=10, stale_after=60, json_path="solar_data.json",
-                 timeout=3):
+                 timeout=3, mqtt=None):
         self.port = port
         self.modbus_id = int(modbus_id)
         self.poll_interval = float(poll_interval)
@@ -263,6 +602,7 @@ class SunsynkPoller(object):
         self.last_connected = None
         self.running = False
         self.thread = None
+        self.mqtt = mqtt
 
     def is_connected(self, now=None):
         return bool(self.last_good) and ((now or time.time()) - self.last_good) <= self.stale_after
@@ -327,6 +667,13 @@ class SunsynkPoller(object):
                 atomic_write_json(self.json_path, self.build_document())
             except Exception as e:
                 log.error("failed writing %s: %s", self.json_path, e)
+        if self.mqtt:
+            try:
+                with self.lock:
+                    readings, last_good = dict(self.latest), self.last_good
+                self.mqtt.publish(readings, connected, last_good, self.serial)
+            except Exception as e:
+                log.error("MQTT publish failed: %s", e)
 
     def _run(self):
         while self.running:
@@ -339,6 +686,8 @@ class SunsynkPoller(object):
 
     def start(self):
         self.running = True
+        if self.mqtt:
+            self.mqtt.start()
         self.thread = threading.Thread(target=self._run, name="sunsynk-modbus", daemon=True)
         self.thread.start()
         log.info("polling %s every %ss, writing %s", self.port, self.poll_interval,
@@ -348,6 +697,8 @@ class SunsynkPoller(object):
         self.running = False
         if self.thread:
             self.thread.join(timeout=self.poll_interval + 15)
+        if self.mqtt:
+            self.mqtt.stop()
         self.client.close()
 
 
@@ -390,6 +741,7 @@ class SunsynkModbusService(StdService):
                 weewx.units.obs_group_dict.setdefault(f, group)
 
         self.loop_fields = to_list(c.get("loop_fields"))
+        mqtt_pub = self.make_mqtt(c.get("MQTT", {}))
         self.poller = SunsynkPoller(
             port=c.get("port", "/dev/ttyUSB0"),
             modbus_id=int(c.get("modbus_id", 1)),
@@ -398,11 +750,39 @@ class SunsynkModbusService(StdService):
             stale_after=float(c.get("stale_after", 60)),
             json_path=json_path,
             timeout=float(c.get("timeout", 3)),
+            mqtt=mqtt_pub,
         )
         self.poller.start()
         if to_bool(c.get("update_loop"), True):
             self.bind(weewx.NEW_LOOP_PACKET, self.new_loop_packet)
         log.info("weewx-sunsynk %s started", VERSION)
+
+    @staticmethod
+    def make_mqtt(m):
+        if not to_bool(m.get("enable"), False):
+            return None
+        try:
+            pub = MqttPublisher(
+                host=m.get("host", "localhost"),
+                port=int(m.get("port", 1883)),
+                username=m.get("username") or None,
+                password=m.get("password") or os.environ.get("SUNSYNK_MQTT_PASSWORD") or None,
+                prefix=m.get("prefix", "sunsynk"),
+                client_id=m.get("client_id", "weewx-sunsynk-%d" % os.getpid()),
+                tls=to_bool(m.get("tls"), False),
+                retain=to_bool(m.get("retain"), False),
+                ha_discovery=to_bool(m.get("ha_discovery"), True),
+                discovery_prefix=m.get("discovery_prefix", "homeassistant"),
+                device_name=m.get("device_name", "Sunsynk Inverter"),
+                entity_prefix=m.get("entity_prefix") or None,
+            )
+        except ImportError:
+            log.error("MQTT enabled but paho-mqtt is not installed (pip install paho-mqtt); "
+                      "continuing without MQTT")
+            return None
+        log.info("MQTT enabled: %s:%s prefix %s, Home Assistant discovery %s",
+                 pub.host, pub.port, pub.prefix, "on" if pub.ha_discovery else "off")
+        return pub
 
     def new_loop_packet(self, event):
         packet = event.packet

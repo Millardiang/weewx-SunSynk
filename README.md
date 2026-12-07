@@ -4,7 +4,7 @@ A [WeeWX](https://weewx.com) extension that reads a **Sunsynk / Deye
 single-phase hybrid inverter** directly over its **RS485 Modbus** port. It
 needs no cloud account, WiFi dongle, MQTT broker or Solar Assistant.
 
-It does two things:
+It does three things:
 
 1. **Writes `solar_data.json`** in the same layout that
    [Solar Assistant](https://solar-assistant.io) produces, so skins and pages
@@ -13,22 +13,29 @@ It does two things:
 2. **Adds the readings to WeeWX LOOP packets**, so PV power, battery state
    of charge, daily energy totals and so on can be archived, graphed and used
    in any skin like any other WeeWX observation.
+3. **Optionally publishes to MQTT with Home Assistant auto-discovery**: the
+   inverter appears in Home Assistant as a device with 43 entities, ready for
+   the Energy dashboard, with no YAML.
 
 ```
  Inverter ──RS485──▶ USB adapter ──▶ WeeWX + weewx-sunsynk ──▶ solar_data.json ──▶ skin / web page
-                                                        └──▶ LOOP packets ──▶ database / reports
+                                                        ├──▶ LOOP packets ──▶ database / reports
+                                                        └──▶ MQTT ──▶ Home Assistant (optional)
 ```
 
 ## Features
 
 * Direct Modbus RTU over RS485: read-only, never writes to the inverter
-* 30+ readings: PV strings, grid, load (essential/non-essential), battery,
-  temperatures, daily energy totals, running state, work mode
+* 40+ readings: PV strings, grid (with separate import/export), load
+  (essential/non-essential), battery, temperatures, daily **and lifetime**
+  energy totals, grid-connected and problem flags, running state, work mode
 * Drop-in Solar Assistant–compatible JSON, written atomically every poll
 * Health tracking: `connected: false` when the inverter stops answering,
   with automatic recovery and reconnection
 * Polls in its own thread, so a missing inverter never blocks WeeWX
 * Proper WeeWX unit groups (W, V, A, Hz, %, temperature conversion)
+* Optional MQTT with Home Assistant discovery: one device, 41 sensors and
+  2 binary sensors, which go *unavailable* when the inverter stops answering
 * Installs with `weectl extension install`
 
 ## Requirements
@@ -36,6 +43,7 @@ It does two things:
 * WeeWX 5.x (4.x should work but is untested)
 * Python 3.9+
 * `pymodbus` 3.x and `pyserial`, installed in WeeWX's Python environment
+* Optional, for MQTT / Home Assistant: `paho-mqtt`
 * USB-RS485 adapter and a cable wired for Sunsynk/Deye. See
   **[docs/hardware.md](docs/hardware.md)**.
 * A single-phase Sunsynk / Deye hybrid inverter (three-phase is not supported)
@@ -119,6 +127,7 @@ and check the log for `inverter data online`.
 |---|---|
 | [docs/hardware.md](docs/hardware.md) | Adapter, cable pinout, inverter port and settings, permissions |
 | [docs/configuration.md](docs/configuration.md) | All options, LOOP packets, units, database columns, templates |
+| [docs/home-assistant.md](docs/home-assistant.md) | MQTT and Home Assistant auto-discovery, entities, Energy dashboard, automations |
 | [docs/json-format.md](docs/json-format.md) | `solar_data.json` structure and topic list, with PHP/JS/Python examples |
 | [docs/registers.md](docs/registers.md) | Modbus register map, scaling and sign conventions |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Common problems and fixes |
@@ -132,7 +141,8 @@ weectl extension uninstall sunsynk
 ## Related
 
 A standalone version that doesn't need WeeWX (command-line tool and systemd
-service, writing the same JSON and optionally publishing to MQTT) is
+service, writing the same JSON and optionally publishing to MQTT with Home
+Assistant discovery) is
 available as [**sunsynk-modbus**](https://github.com/Millardiang/sunsynk-modbus).
 
 ## Credits

@@ -5,7 +5,7 @@
   "packet_count": 34,
   "unique_topics": 30,
   "serial": "2207123456",
-  "source": "weewx-sunsynk 1.0.0 /dev/ttyUSB0 id 1",
+  "source": "weewx-sunsynk 1.2.0 /dev/ttyUSB0 id 1",
   "data": {
     "solar_assistant/inverter_1/pv_power/state": {
       "value": 2300,

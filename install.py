@@ -8,13 +8,15 @@
 
 from weecfg.extension import ExtensionInstaller
 
-VERSION = "1.0.0"
+VERSION = "1.2.0"
 
 # Daily energy counters reset at midnight on the inverter; when WeeWX builds an
 # archive record from LOOP packets it should keep the latest value, not average.
 ENERGY_FIELDS = (
     "pv_energy_today", "grid_import_today", "grid_export_today",
     "battery_charge_today", "battery_discharge_today", "load_energy_today",
+    "pv_energy_total", "grid_import_total", "grid_export_total",
+    "battery_charge_total", "battery_discharge_total", "load_energy_total",
 )
 
 
@@ -29,8 +31,9 @@ class SunsynkInstaller(ExtensionInstaller):
         super(SunsynkInstaller, self).__init__(
             version=VERSION,
             name="sunsynk",
-            description="Sunsynk/Deye single-phase inverter over Modbus RS485: "
-                        "LOOP data plus a Solar Assistant-compatible solar_data.json",
+            description="Sunsynk/Deye single-phase inverter over Modbus RS485: LOOP data, "
+                        "Solar Assistant-compatible solar_data.json, optional MQTT with "
+                        "Home Assistant discovery",
             author="Ian G Millard",
             author_email="ianmillard@icloud.com",
             data_services="user.sunsynk_modbus.SunsynkModbusService",
@@ -44,6 +47,17 @@ class SunsynkInstaller(ExtensionInstaller):
                     "poll_interval": "10",
                     "stale_after": "60",
                     "update_loop": "true",
+                    "MQTT": {
+                        "enable": "false",
+                        "host": "localhost",
+                        "port": "1883",
+                        "username": "",
+                        "password": "",
+                        "prefix": "sunsynk",
+                        "ha_discovery": "true",
+                        "discovery_prefix": "homeassistant",
+                        "device_name": "Sunsynk Inverter",
+                    },
                 },
                 "Accumulator": accumulator,
             },

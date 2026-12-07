@@ -11,7 +11,7 @@ A healthy start looks like:
 
 ```
 INFO user.sunsynk_modbus: polling /dev/ttyUSB0 every 10.0s, writing .../jsondata/solar_data.json
-INFO user.sunsynk_modbus: weewx-sunsynk 1.0.0 started
+INFO user.sunsynk_modbus: weewx-sunsynk 1.2.0 started
 INFO user.sunsynk_modbus: inverter serial 2207123456 on /dev/ttyUSB0 id 1
 INFO user.sunsynk_modbus: inverter data online
 ```

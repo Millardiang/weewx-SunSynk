@@ -19,6 +19,19 @@
     # Optional: only these fields go into LOOP packets
     # loop_fields = pv_power, battery_soc, battery_power, grid_power, load_power, pv_energy_today
 
+    # Optional: MQTT with Home Assistant discovery (needs: pip install paho-mqtt)
+    [[MQTT]]
+        enable = false
+        host = 192.168.1.20
+        port = 1883
+        username = sunsynk
+        # or leave empty and set SUNSYNK_MQTT_PASSWORD in WeeWX's environment
+        password = secret
+        prefix = sunsynk
+        ha_discovery = true
+        discovery_prefix = homeassistant
+        device_name = Sunsynk Inverter
+
 [Accumulator]
     # Daily counters: keep the latest value in each archive record
     [[pv_energy_today]]
@@ -32,6 +45,18 @@
     [[battery_discharge_today]]
         extractor = last
     [[load_energy_today]]
+        extractor = last
+    [[pv_energy_total]]
+        extractor = last
+    [[grid_import_total]]
+        extractor = last
+    [[grid_export_total]]
+        extractor = last
+    [[battery_charge_total]]
+        extractor = last
+    [[battery_discharge_total]]
+        extractor = last
+    [[load_energy_total]]
         extractor = last
     [[battery_soc]]
         extractor = last
