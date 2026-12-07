@@ -38,14 +38,14 @@ Sign conventions match Solar Assistant:
 | `pv2_current` | 112 | ÷10 | A | |
 | `grid_power` | 169 | signed | W | + import / − export |
 | `grid_ct_power` | 172 | signed | W | External CT reading |
-| `grid_ld_power` | 167 | signed | W | Inverter grid-port power |
+| `grid_ld_power` | 167 | signed | W | Diagnostic only; not reliable on single-phase models |
 | `grid_import_power` | 169 | max(0, x) | W | Import only, 0 when exporting |
 | `grid_export_power` | 169 | max(0, −x) | W | Export only, 0 when importing |
 | `grid_voltage` | 150 | ÷10 | V | |
 | `grid_frequency` | 79 | ÷100 | Hz | |
 | `inverter_power` | 175 | signed | W | Inverter output |
 | `load_power_essential` | 178 | signed | W | Load on the inverter's load/backup output |
-| `load_power_non_essential` | 172 − 167 | derived, ≥ 0 | W | Grid-side loads (see below) |
+| `load_power_non_essential` | 172 − 169 | derived, ≥ 0 | W | Grid-side loads, e.g. an EV charger (see below) |
 | `load_power` | essential + non-essential | derived | W | Total house load |
 | `battery_soc` | 184 | ×1 | % | |
 | `battery_voltage` | 183 | ÷100 | V | |
@@ -78,9 +78,9 @@ Sign conventions match Solar Assistant:
 ## Derived values
 
 * **`load_power_non_essential`** is calculated, not read: the external CT's
-  total minus what the inverter's grid port is importing or exporting. It is
-  clamped at zero. Without a CT fitted it reads 0. Check it against the
-  inverter display after installation.
+  total (172) minus the inverter's own grid-port power (169). It is clamped at
+  zero. Without a CT fitted it reads 0. Versions before 1.2.1 subtracted
+  register 167 instead, which over-stated the load on real inverters.
 * **`load_power`** is essential + non-essential, i.e. the whole house. This
   matches Solar Assistant's `load_power` topic.
 

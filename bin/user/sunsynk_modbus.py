@@ -67,7 +67,7 @@ except ImportError:  # allows standalone testing without WeeWX
     weewx = None
     StdService = object
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 log = logging.getLogger(__name__)
 
 
@@ -116,9 +116,9 @@ def decode(r):
     Signs: grid_power + import / - export; battery_power + discharge / - charge.
     """
     essential = s16(r[178])
-    # Non-essential (grid-side) load: what the CT sees minus what the inverter's
-    # grid port is doing. Derived, not a native register.
-    non_essential = max(0, s16(r[172]) - s16(r[167]))
+    # Grid-side (non-essential) load, e.g. an EV charger wired before the inverter:
+    # external CT total (172) minus the inverter's own grid-port power (169).
+    non_essential = max(0, s16(r[172]) - s16(r[169]))
     grid = s16(r[169])
     d = {
         "pv1_power":                r[186],
@@ -724,6 +724,9 @@ class SunsynkModbusService(StdService):
     def __init__(self, engine, config_dict):
         super(SunsynkModbusService, self).__init__(engine, config_dict)
         c = config_dict.get("SunsynkModbus", {})
+        # pymodbus logs every byte at DEBUG; keep it quiet even when WeeWX debug is on
+        if not to_bool(c.get("log_pymodbus"), False):
+            logging.getLogger("pymodbus").setLevel(logging.WARNING)
         if not to_bool(c.get("enable"), True):
             log.info("weewx-sunsynk disabled")
             return

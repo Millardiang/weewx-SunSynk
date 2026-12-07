@@ -8,7 +8,7 @@
 
 from weecfg.extension import ExtensionInstaller
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 # Daily energy counters reset at midnight on the inverter; when WeeWX builds an
 # archive record from LOOP packets it should keep the latest value, not average.
