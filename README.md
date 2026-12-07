@@ -1,7 +1,8 @@
 # weewx-sunsynk
 
 A [WeeWX](https://weewx.com) extension that reads a **Sunsynk / Deye
-single-phase hybrid inverter** directly over its **RS485 Modbus** port. It
+single-phase hybrid inverter** directly over its **RS485 Modbus** port.
+It is read-only unless you enable the optional Battery mode control. It
 needs no cloud account, WiFi dongle, MQTT broker or Solar Assistant.
 
 It does three things:
@@ -40,6 +41,10 @@ It does three things:
 * Proper WeeWX unit groups (W, V, A, Hz, %, temperature conversion)
 * Optional MQTT with Home Assistant discovery: one device, 41 sensors and
   2 binary sensors, which go *unavailable* when the inverter stops answering
+* Optional **Battery mode** control in Home Assistant (Normal / Hold / Hold +
+  grid charge), e.g. to stop the battery feeding an EV. Off by default, with
+  an allow-list, saved originals, read-back checks and automatic revert. See
+  [docs/control.md](docs/control.md).
 * Installs with `weectl extension install`
 
 ## Requirements
@@ -132,6 +137,7 @@ and check the log for `inverter data online`.
 | [docs/hardware.md](docs/hardware.md) | Adapter, cable pinout, inverter port and settings, permissions |
 | [docs/configuration.md](docs/configuration.md) | All options, LOOP packets, units, database columns, templates |
 | [docs/home-assistant.md](docs/home-assistant.md) | MQTT and Home Assistant auto-discovery, entities, Energy dashboard, automations |
+| [docs/control.md](docs/control.md) | Optional Battery mode control, safety design, EV / Intelligent Octopus Go automation |
 | [docs/json-format.md](docs/json-format.md) | `solar_data.json` structure and topic list, with PHP/JS/Python examples |
 | [docs/registers.md](docs/registers.md) | Modbus register map, scaling and sign conventions |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Common problems and fixes |

@@ -67,7 +67,7 @@ except ImportError:  # allows standalone testing without WeeWX
     weewx = None
     StdService = object
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 log = logging.getLogger(__name__)
 
 
@@ -447,7 +447,7 @@ def components(serial, entity_prefix="sunsynk", fields=None):
 def device_discovery(serial, state_topic, status_topic, discovery_prefix="homeassistant",
                      device_name="Sunsynk Inverter", entity_prefix="sunsynk",
                      software="weewx-sunsynk", version=VERSION, url=PROJECT_URL,
-                     fields=None):
+                     fields=None, extra_components=None):
     """Return (topic, payload) for Home Assistant device-based discovery.
 
     One retained message describes the whole device:
@@ -469,7 +469,7 @@ def device_discovery(serial, state_topic, status_topic, discovery_prefix="homeas
         "availability": [{"topic": status_topic,
                           "payload_available": "online",
                           "payload_not_available": "offline"}],
-        "cmps": components(serial, entity_prefix, fields),
+        "cmps": dict(components(serial, entity_prefix, fields), **(extra_components or {})),
     }
     return "%s/device/%s/config" % (discovery_prefix, node_id), payload
 
@@ -520,6 +520,8 @@ class MqttPublisher(object):
         self._online = None
         self._discovery_needed = True
         self._serial = None
+        self.control = None                         # BatteryControl, when enabled
+        self.command_topic = self.prefix + "/battery_mode/set"
         # migration of 1.1.0's per-entity discovery topics (done once per run)
         self._legacy_checked = False
         self._legacy_sub_at = None
@@ -542,6 +544,8 @@ class MqttPublisher(object):
         log.info("MQTT connected to %s:%s", self.host, self.port)
         self._online = None
         self._discovery_needed = True
+        if self.control:
+            client.subscribe(self.command_topic, qos=1)
         if self.ha_discovery:
             client.subscribe(self.discovery_prefix + "/status", qos=1)
             if self._legacy_filter and not self._legacy_checked:
@@ -549,6 +553,14 @@ class MqttPublisher(object):
                 self._legacy_sub_at = time.time()
 
     def _on_message(self, client, userdata, msg):
+        if self.control and msg.topic == self.command_topic:
+            if not msg.payload.strip():
+                pass                      # empty payload (e.g. a retained message being cleared)
+            elif msg.retain:
+                log.warning("control: ignoring a retained command on %s", msg.topic)
+            else:
+                self.control.request(msg.payload.decode(errors="replace"), "MQTT command")
+            return
         if msg.topic == self.discovery_prefix + "/status" and msg.payload.strip() == b"online":
             log.info("Home Assistant came online; re-sending discovery")
             self._discovery_needed = True
@@ -564,9 +576,23 @@ class MqttPublisher(object):
         self.client.loop_start()
 
     def send_discovery(self, serial):
+        extra = None
+        if self.control:
+            node = node_id_for(serial)
+            extra = {"battery_mode": {
+                "p": "select",
+                "name": "Battery mode",
+                "unique_id": "%s_battery_mode" % node,
+                "default_entity_id": "select.%s_battery_mode" % slug(self.entity_prefix),
+                "command_topic": self.command_topic,
+                "value_template": "{{ value_json.battery_mode }}",
+                "options": list(MODES),
+                "retain": False,
+                "icon": "mdi:battery-lock",
+            }}
         topic, payload = device_discovery(serial, self.state_topic, self.status_topic,
                                           self.discovery_prefix, self.device_name,
-                                          self.entity_prefix)
+                                          self.entity_prefix, extra_components=extra)
         self.client.publish(topic, json.dumps(payload, ensure_ascii=False), qos=1, retain=True)
         log.info("published Home Assistant device discovery (%d entities) to %s",
                  len(payload["cmps"]), topic)
@@ -609,6 +635,8 @@ class MqttPublisher(object):
         if connected:
             payload = {"dateTime": int(last_good), "serial": serial}
             payload.update(readings)
+            if self.control:
+                payload.update(self.control.status())
             self.client.publish(self.state_topic, json.dumps(payload), retain=self.retain)
 
     def stop(self):
@@ -618,6 +646,215 @@ class MqttPublisher(object):
             pass
         self.client.loop_stop()
         self.client.disconnect()
+
+# ================================================================= Control ==
+#
+# Optional "Battery mode" control (off unless [[Control]] enable = true).
+# It is the ONLY code in this extension that writes to the inverter.
+#
+#   Normal              your original settings
+#   Hold                battery max discharge current (211) = 0 A: the battery
+#                       cannot discharge; solar can still charge it
+#   Hold + grid charge  Hold, plus every time-of-use program grid-charges to
+#                       grid_charge_soc (programs already doing so untouched)
+#
+# Safety:
+#   * only registers in WRITABLE are ever written; values range-checked
+#   * the original values are saved to state_file BEFORE the first write, and
+#     every mode is "the saved originals, with these differences", so Normal
+#     always writes back exactly what was saved
+#   * in 274-279 only the two grid-charge bits are changed; mode/sell bits kept
+#   * every write is read back and checked
+#   * reverts to Normal at start-up (if a state file is left from a crash),
+#     after max_hold_hours, and if MQTT has been disconnected for
+#     mqtt_timeout_minutes
+#   * retained MQTT commands are ignored, so nothing engages on reconnect
+
+MODE_NORMAL, MODE_HOLD, MODE_HOLD_GRID = "Normal", "Hold", "Hold + grid charge"
+MODES = (MODE_NORMAL, MODE_HOLD, MODE_HOLD_GRID)
+
+REG_MAX_DISCHARGE = 211
+PROG_CAP = tuple(range(268, 274))      # Prog1-6 Capacity (SOC %)
+PROG_CHG = tuple(range(274, 280))      # Prog1-6 charge (bits 0-1), mode (2-4), sell (6)
+WRITABLE = (REG_MAX_DISCHARGE,) + PROG_CAP + PROG_CHG
+GRID_BITS, GRID_ON = 0x03, 0x01
+
+
+def write_register(client, address, value, unit):
+    """Write one holding register with function code 16, as Sunsynk requires."""
+    if address not in WRITABLE:
+        raise ValueError("register %d is not writable by this extension" % address)
+    if not 0 <= int(value) <= 0xFFFF:
+        raise ValueError("value %r out of range for register %d" % (value, address))
+    for kw in ("device_id", "slave", "unit"):
+        try:
+            rr = client.write_registers(address=address, values=[int(value)], **{kw: unit})
+            break
+        except TypeError:
+            continue
+    else:
+        raise RuntimeError("unsupported pymodbus version")
+    if rr.isError():
+        raise IOError("Modbus error writing register %d: %s" % (address, rr))
+
+
+class BatteryControl(object):
+    """Holds the requested mode and applies it from the poller thread."""
+
+    def __init__(self, state_file, max_hold_hours=8.0, mqtt_timeout_minutes=10.0,
+                 grid_charge_soc=100):
+        self.state_file = state_file
+        self.max_hold = float(max_hold_hours) * 3600
+        self.mqtt_timeout = float(mqtt_timeout_minutes) * 60
+        self.grid_charge_soc = int(grid_charge_soc)
+        if not 10 <= self.grid_charge_soc <= 100:
+            raise ValueError("grid_charge_soc must be 10-100")
+        self.lock = threading.Lock()
+        self.mode = MODE_NORMAL          # what the inverter is set to
+        self.requested = MODE_NORMAL     # what was asked for
+        self.engaged_at = None
+        self.baseline = None             # {reg: original value}
+        self.last_error = None
+        self.mqtt_down_since = None
+        self.reason = "start-up"
+        state = self._load_state()
+        if state and state.get("baseline"):
+            # Left over from a crash or restart: put the originals back.
+            self.baseline = {int(k): int(v) for k, v in state["baseline"].items()}
+            self.mode = state.get("mode", MODE_HOLD)
+            self.requested = MODE_NORMAL
+            self.reason = "restoring after restart"
+            log.warning("control: found saved originals from %s (mode %s); restoring them",
+                        time.strftime("%Y-%m-%d %H:%M", time.localtime(state.get("engaged_at", 0))),
+                        self.mode)
+
+    # ---------------------------------------------------------- requests --
+    def request(self, mode, reason):
+        mode = {m.lower(): m for m in MODES}.get(str(mode).strip().lower())
+        if mode is None:
+            log.warning("control: ignoring unknown mode request")
+            return
+        with self.lock:
+            if mode != self.requested:
+                log.info("control: %s requested (%s)", mode, reason)
+            self.requested, self.reason = mode, reason
+
+    def mqtt_state(self, connected):
+        with self.lock:
+            if connected:
+                self.mqtt_down_since = None
+            elif self.mqtt_down_since is None:
+                self.mqtt_down_since = time.time()
+
+    def status(self):
+        with self.lock:
+            return {"battery_mode": self.mode, "battery_mode_requested": self.requested,
+                    "battery_mode_error": self.last_error}
+
+    # ------------------------------------------------------------- state --
+    def _load_state(self):
+        try:
+            with open(self.state_file) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
+    def _save_state(self):
+        atomic_write_json(self.state_file, {
+            "mode": self.mode, "engaged_at": self.engaged_at,
+            "baseline": {str(k): v for k, v in self.baseline.items()}})
+
+    def _clear_state(self):
+        try:
+            os.unlink(self.state_file)
+        except FileNotFoundError:
+            pass
+
+    # ----------------------------------------------------------- targets --
+    def _targets(self, mode, live):
+        """Register values for `mode`: the originals, with differences."""
+        b = self.baseline
+        t = {REG_MAX_DISCHARGE: b[REG_MAX_DISCHARGE]}
+        for cap, chg in zip(PROG_CAP, PROG_CHG):
+            t[cap] = b[cap]
+            t[chg] = (live[chg] & ~GRID_BITS) | (b[chg] & GRID_BITS)
+        if mode in (MODE_HOLD, MODE_HOLD_GRID):
+            t[REG_MAX_DISCHARGE] = 0
+        if mode == MODE_HOLD_GRID:
+            for cap, chg in zip(PROG_CAP, PROG_CHG):
+                already = (b[chg] & GRID_BITS) & GRID_ON and b[cap] >= self.grid_charge_soc
+                if not already:
+                    t[cap] = self.grid_charge_soc
+                    t[chg] = (live[chg] & ~GRID_BITS) | GRID_ON
+        return t
+
+    @staticmethod
+    def _check_baseline(b):
+        if not 0 <= b[REG_MAX_DISCHARGE] <= 240:
+            raise ValueError("unexpected max discharge current %d A" % b[REG_MAX_DISCHARGE])
+        for cap in PROG_CAP:
+            if not 0 <= b[cap] <= 100:
+                raise ValueError("unexpected program SOC %d %% in register %d" % (b[cap], cap))
+
+    # ------------------------------------------------------------- apply --
+    def service(self, client, unit):
+        """Called from the poller thread after each poll. Applies the
+        requested mode and runs the watchdogs."""
+        now = time.time()
+        with self.lock:
+            if self.mode != MODE_NORMAL or self.requested != MODE_NORMAL:
+                if self.engaged_at and now - self.engaged_at > self.max_hold:
+                    if self.requested != MODE_NORMAL:
+                        log.warning("control: held for more than %.1f h; reverting to Normal",
+                                    self.max_hold / 3600)
+                    self.requested, self.reason = MODE_NORMAL, "max_hold_hours"
+                if self.mqtt_down_since and now - self.mqtt_down_since > self.mqtt_timeout:
+                    if self.requested != MODE_NORMAL:
+                        log.warning("control: MQTT down for %.0f min; reverting to Normal",
+                                    (now - self.mqtt_down_since) / 60)
+                    self.requested, self.reason = MODE_NORMAL, "MQTT down"
+            want, have = self.requested, self.mode
+        if want == have and not (want == MODE_NORMAL and self.baseline):
+            return
+        try:
+            live = read_block(client, 211, 1, unit)
+            live.update(read_block(client, 268, 12, unit))
+            if self.baseline is None:
+                if want == MODE_NORMAL:
+                    return
+                self._check_baseline(live)
+                self.baseline = {r: live[r] for r in WRITABLE}
+                self.engaged_at = now
+                self._save_state()          # originals saved BEFORE any write
+                log.info("control: saved original settings to %s", self.state_file)
+            targets = self._targets(want, live)
+            changed = []
+            for reg in WRITABLE:
+                if live[reg] != targets[reg]:
+                    write_register(client, reg, targets[reg], unit)
+                    changed.append(reg)
+                    time.sleep(0.1)
+            if changed:
+                back = read_block(client, 211, 1, unit)
+                back.update(read_block(client, 268, 12, unit))
+                bad = [r for r in changed if back[r] != targets[r]]
+                if bad:
+                    raise IOError("read-back mismatch on registers %s" % bad)
+            with self.lock:
+                self.mode = want
+                self.last_error = None
+            if want == MODE_NORMAL:
+                self.baseline, self.engaged_at = None, None
+                self._clear_state()
+                log.info("control: Normal - original settings restored (%d registers written: %s)",
+                         len(changed), changed)
+            else:
+                self._save_state()
+                log.info("control: %s active (%d registers written: %s)", want, len(changed), changed)
+        except Exception as e:
+            with self.lock:
+                self.last_error = str(e)
+            log.error("control: could not apply %s: %s (will retry)", want, e)
 
 
 # ================================================================ All-time ==
@@ -704,7 +941,7 @@ class SunsynkPoller(object):
 
     def __init__(self, port="/dev/ttyUSB0", modbus_id=1, baudrate=9600,
                  poll_interval=10, stale_after=60, json_path="solar_data.json",
-                 timeout=3, mqtt=None, array_watts=None):
+                 timeout=3, mqtt=None, array_watts=None, control=None):
         self.port = port
         self.modbus_id = int(modbus_id)
         self.poll_interval = float(poll_interval)
@@ -723,6 +960,9 @@ class SunsynkPoller(object):
         self.running = False
         self.thread = None
         self.mqtt = mqtt
+        self.control = control
+        if mqtt is not None and control is not None:
+            mqtt.control = control
         self.array_watts = array_watts
         self.alltime_past = None   # set by the service from the database
         self.peaks = {k: {"day": None, "power": None, "time": None} for k in ("load", "pv")}
@@ -863,6 +1103,11 @@ class SunsynkPoller(object):
                 atomic_write_json(self.json_path, self.build_document())
             except Exception as e:
                 log.error("failed writing %s: %s", self.json_path, e)
+        if self.control:
+            if self.mqtt:
+                self.control.mqtt_state(self.mqtt.client.is_connected())
+            if self.client.connected:
+                self.control.service(self.client, self.modbus_id)
         if self.mqtt:
             try:
                 with self.lock:
@@ -950,6 +1195,7 @@ class SunsynkModbusService(StdService):
         self.peak_cols = {"load": "load_power_non_essential" if self.field_names == "solar_assistant"
                           else "load_power", "pv": "pv_power"}
         mqtt_pub = self.make_mqtt(c.get("MQTT", {}))
+        control = self.make_control(c.get("Control", {}), mqtt_pub, config_dict)
         self.poller = SunsynkPoller(
             port=c.get("port", "/dev/ttyUSB0"),
             modbus_id=int(c.get("modbus_id", 1)),
@@ -960,6 +1206,7 @@ class SunsynkModbusService(StdService):
             timeout=float(c.get("timeout", 3)),
             mqtt=mqtt_pub,
             array_watts=self.array_watts(config_dict, c),
+            control=control,
         )
         self.update_alltime()
         self.poller.start()
@@ -1014,6 +1261,27 @@ class SunsynkModbusService(StdService):
 
     def new_archive_record(self, event):
         self.update_alltime()
+
+    @staticmethod
+    def make_control(k, mqtt_pub, config_dict):
+        if not to_bool(k.get("enable"), False):
+            return None
+        if mqtt_pub is None:
+            log.error("control: [[Control]] needs [[MQTT]] enabled; control is OFF")
+            return None
+        state_file = k.get("state_file") or os.path.join(
+            config_dict.get("WEEWX_ROOT", ""), "sunsynk_control_state.json")
+        try:
+            ctl = BatteryControl(state_file,
+                                 max_hold_hours=float(k.get("max_hold_hours", 8)),
+                                 mqtt_timeout_minutes=float(k.get("mqtt_timeout_minutes", 10)),
+                                 grid_charge_soc=int(k.get("grid_charge_soc", 100)))
+        except ValueError as e:
+            log.error("control: bad [[Control]] setting: %s; control is OFF", e)
+            return None
+        log.info("control: ENABLED (max hold %s h, grid charge to %d %%, state file %s)",
+                 k.get("max_hold_hours", 8), ctl.grid_charge_soc, state_file)
+        return ctl
 
     @staticmethod
     def make_mqtt(m):

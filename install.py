@@ -8,7 +8,7 @@
 
 from weecfg.extension import ExtensionInstaller
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 
 # Daily energy counters reset at midnight on the inverter; when WeeWX builds an
 # archive record from LOOP packets it should keep the latest value, not average.
@@ -58,6 +58,12 @@ class SunsynkInstaller(ExtensionInstaller):
                         "ha_discovery": "true",
                         "discovery_prefix": "homeassistant",
                         "device_name": "Sunsynk Inverter",
+                    },
+                    "Control": {
+                        "enable": "false",
+                        "max_hold_hours": "8",
+                        "mqtt_timeout_minutes": "10",
+                        "grid_charge_soc": "100",
                     },
                 },
                 "Accumulator": accumulator,

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.4.0 - 2026-12-07
+
+* **Optional Battery mode control** (`[[Control]]`, off by default): a Home Assistant
+  select with Normal / Hold / Hold + grid charge, e.g. to stop the house battery
+  feeding an EV charger on the grid side. Writes only register 211 and the
+  time-of-use program registers 268-279; saves the originals first and restores them
+  exactly; changes only the grid-charge bits in 274-279; reads back every write;
+  reverts to Normal at start-up after a crash, after `max_hold_hours`, and when MQTT
+  is down for `mqtt_timeout_minutes`; ignores retained commands.
+* Example Home Assistant automation for Intelligent Octopus Go + Hypervolt
+  (`examples/ha-automation-ev-battery.yaml`)
+* New docs/control.md
+
 ## 1.3.0 - 2026-12-07
 
 * **Solar Assistant layout now matches what Solar Assistant actually publishes** on

@@ -36,6 +36,14 @@
         discovery_prefix = homeassistant
         device_name = Sunsynk Inverter
 
+    # Optional: Battery mode control in Home Assistant (needs [[MQTT]]).
+    # The ONLY feature that writes to the inverter. See docs/control.md.
+    [[Control]]
+        enable = false
+        max_hold_hours = 8
+        mqtt_timeout_minutes = 10
+        grid_charge_soc = 100
+
 [Accumulator]
     # Daily counters: keep the latest value in each archive record
     [[pv_energy_today]]

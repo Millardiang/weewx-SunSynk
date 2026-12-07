@@ -83,6 +83,12 @@ Then remove `user.solar_assistant_mqtt.SolarAssistantMQTT` from
 `alltime`, `today_peak` and `today_pv_peak` blocks (see
 [json-format.md](json-format.md)), so the two must not run together.
 
+## Battery mode control
+
+The optional `[[Control]]` subsection (off by default) adds a Battery mode
+control in Home Assistant. It is the only part of the extension that writes to
+the inverter. See **[control.md](control.md)**.
+
 ## MQTT and Home Assistant
 
 The `[[MQTT]]` subsection publishes every reading to an MQTT broker and,

@@ -91,7 +91,9 @@ Sign conventions match Solar Assistant:
   inverter's System Mode screen.
 * Daily energy counters come from the inverter and reset on **its** clock.
   Keep the inverter's time correct.
-* All access is **read-only**. This project never writes to the inverter.
+* Access is **read-only**, except for the optional Battery mode control
+  ([control.md](control.md)), which can write only register 211 and the
+  time-of-use program registers 268–279.
 
 ## Reporting other models
 

@@ -1,0 +1,64 @@
+# Home Assistant automation: keep the house battery out of EV charging
+# (Intelligent Octopus Go + Hypervolt + weewx-sunsynk Battery mode control)
+#
+# Before using, replace the two entity IDs marked CHANGE ME with yours:
+#   * Octopus Energy integration (BottlecapDave):
+#       binary_sensor.octopus_energy_<account id>_intelligent_dispatching
+#   * Hypervolt integration (gndean): the "Charging Readiness" sensor
+# Find them in Settings -> Devices & services -> Entities (search
+# "dispatching" and "readiness").
+#
+# Logic (re-checked on every change, at 23:30 / 05:30, and every 5 minutes):
+#   23:30-05:30            -> Normal   (the inverter's own overnight program
+#                                       already grid-charges to 100 %)
+#   Octopus dispatching on -> Hold + grid charge  (cheap slot outside the
+#                                       night window: whole house is cheap)
+#   Hypervolt charging     -> Hold     (a boost at peak rate: don't let the
+#                                       battery feed the car; solar may
+#                                       still charge it)
+#   otherwise              -> Normal
+
+alias: "Sunsynk: battery mode for EV charging"
+description: "Stop the house battery feeding the car; charge it in cheap Octopus slots"
+mode: queued
+max: 5
+triggers:
+  - trigger: state
+    entity_id:
+      - binary_sensor.octopus_energy_ACCOUNT_intelligent_dispatching   # CHANGE ME
+      - sensor.hypervolt_charging_readiness                            # CHANGE ME
+  - trigger: time
+    at:
+      - "23:30:00"
+      - "05:30:00"
+  - trigger: time_pattern
+    minutes: "/5"
+  - trigger: homeassistant
+    event: start
+variables:
+  dispatching: binary_sensor.octopus_energy_ACCOUNT_intelligent_dispatching  # CHANGE ME
+  readiness: sensor.hypervolt_charging_readiness                             # CHANGE ME
+  battery_mode: select.sunsynk_battery_mode
+  hhmm: "{{ now().strftime('%H:%M') }}"
+  overnight: "{{ hhmm >= '23:30' or hhmm < '05:30' }}"
+  cheap: "{{ is_state(dispatching, 'on') }}"
+  charging: "{{ is_state(readiness, 'Charging') }}"
+  target: "{% if overnight %}Normal{% elif cheap %}Hold + grid charge{% elif charging %}Hold{% else %}Normal{% endif %}"
+conditions:
+  - condition: template
+    value_template: "{{ states(battery_mode) not in ['unavailable', 'unknown'] }}"
+  - condition: template
+    value_template: "{{ states(battery_mode) != target }}"
+actions:
+  - action: select.select_option
+    target:
+      entity_id: "{{ battery_mode }}"
+    data:
+      option: "{{ target }}"
+  - action: logbook.log
+    data:
+      name: Sunsynk battery mode
+      message: >-
+        set to {{ target }} (dispatching={{ states(dispatching) }},
+        hypervolt={{ states(readiness) }}, time={{ hhmm }})
+      entity_id: "{{ battery_mode }}"
