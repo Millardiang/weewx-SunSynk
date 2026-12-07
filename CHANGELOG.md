@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.0 - 2026-12-07
+
+* **Solar Assistant layout now matches what Solar Assistant actually publishes** on
+  Sunsynk/Deye, which DivumWX's cards rely on: `load_power_non-essential` carries the
+  **total** load, `load_power` the grid-side circuit, and battery power and current are
+  **+ charging / − discharging**. Before, the DivumWX Inverter box showed 0 W, the
+  Non-Essential box showed the total, and a discharging battery showed as "Charging".
+  Checked against a real SUN-5K-SG01LP1 and the DivumWX card code.
+* New `alltime`, `today_peak` and `today_pv_peak` blocks in `solar_data.json`, worked out
+  as DivumWX's Solar Assistant MQTT service did (DivumWX All Time / Peak rows)
+* New `field_names = solar_assistant`: LOOP fields with the old service's names, meanings
+  and signs, so an existing DivumWX extras database carries on seamlessly
+* New options `solar_array_watts`, `alltime_binding`
+
 ## 1.2.1 - 2026-12-07
 
 * Fix: non-essential load (and so total `load_power`) is now CT (172) minus the

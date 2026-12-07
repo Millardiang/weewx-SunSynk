@@ -8,7 +8,7 @@
 
 from weecfg.extension import ExtensionInstaller
 
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 
 # Daily energy counters reset at midnight on the inverter; when WeeWX builds an
 # archive record from LOOP packets it should keep the latest value, not average.
@@ -47,6 +47,7 @@ class SunsynkInstaller(ExtensionInstaller):
                     "poll_interval": "10",
                     "stale_after": "60",
                     "update_loop": "true",
+                    "field_names": "native",
                     "MQTT": {
                         "enable": "false",
                         "host": "localhost",

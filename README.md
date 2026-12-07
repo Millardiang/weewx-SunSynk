@@ -29,7 +29,11 @@ It does three things:
 * 40+ readings: PV strings, grid (with separate import/export), load
   (essential/non-essential), battery, temperatures, daily **and lifetime**
   energy totals, grid-connected and problem flags, running state, work mode
-* Drop-in Solar Assistant–compatible JSON, written atomically every poll
+* Drop-in Solar Assistant–compatible JSON, written atomically every poll,
+  reproducing Solar Assistant's own load and battery conventions, plus the
+  `alltime` / `today_peak` / `today_pv_peak` blocks DivumWX's cards use
+* `field_names = solar_assistant`: a seamless replacement for DivumWX's Solar
+  Assistant MQTT service, writing to the same database columns
 * Health tracking: `connected: false` when the inverter stops answering,
   with automatic recovery and reconnection
 * Polls in its own thread, so a missing inverter never blocks WeeWX

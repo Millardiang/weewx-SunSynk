@@ -67,7 +67,7 @@ except ImportError:  # allows standalone testing without WeeWX
     weewx = None
     StdService = object
 
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 log = logging.getLogger(__name__)
 
 
@@ -217,6 +217,12 @@ def read_inverter(client, unit):
 # ================================================== Solar Assistant layout ==
 
 SA = "solar_assistant"
+# Our field -> the Solar Assistant topic that carried the same quantity.
+# Solar Assistant's naming on Sunsynk/Deye is counter-intuitive, and skins
+# built for it (e.g. DivumWX) rely on what it actually published:
+#   load_power                -> the non-essential (grid-side) circuit
+#   load_power_non-essential  -> the TOTAL of both circuits
+#   battery_power / current   -> + charging / - discharging (inverter: the opposite)
 TOPIC_MAP = {
     "pv_power":                 SA + "/inverter_1/pv_power",
     "pv1_power":                SA + "/inverter_1/pv_power_1",
@@ -230,8 +236,8 @@ TOPIC_MAP = {
     "grid_voltage":             SA + "/inverter_1/grid_voltage",
     "grid_frequency":           SA + "/inverter_1/grid_frequency",
     "load_power_essential":     SA + "/inverter_1/load_power_essential",
-    "load_power_non_essential": SA + "/inverter_1/load_power_non-essential",
-    "load_power":               SA + "/inverter_1/load_power",
+    "load_power_non_essential": SA + "/inverter_1/load_power",
+    "load_power":               SA + "/inverter_1/load_power_non-essential",
     "inverter_power":           SA + "/inverter_1/inverter_power",
     "battery_voltage":          SA + "/inverter_1/battery_voltage",
     "battery_current":          SA + "/inverter_1/battery_current",
@@ -249,6 +255,43 @@ TOPIC_MAP = {
     "load_energy_today":        SA + "/total/load_energy",
     "pv_energy_today":          SA + "/total/pv_energy",
 }
+
+
+# Fields whose sign Solar Assistant reports the other way round
+SA_NEGATE = ("battery_power", "battery_current")
+
+# Our field -> the WeeWX field name the old Solar Assistant MQTT service used
+# (and DivumWX's extras database stores), for field_names = solar_assistant.
+# Same quantities and meanings as Solar Assistant (see TOPIC_MAP above).
+SA_LOOP_NAMES = {
+    "pv1_power":                "pv_power_1",
+    "pv2_power":                "pv_power_2",
+    "pv1_voltage":              "pv_voltage_1",
+    "pv1_current":              "pv_current_1",
+    "pv2_voltage":              "pv_voltage_2",
+    "pv2_current":              "pv_current_2",
+    "grid_ct_power":            "grid_power_ct",
+    "grid_ld_power":            "grid_power_ld",
+    "battery_temperature":      "battery_temp",
+    "dc_temperature":           "inverter_temp",
+    "load_power":               "load_power_non_essential",   # total
+    "load_power_non_essential": "load_power",                 # grid-side circuit
+}
+
+
+def solar_assistant_value(field, value):
+    if field in SA_NEGATE and isinstance(value, (int, float)) and not isinstance(value, bool):
+        return -value if value else value   # avoid -0
+    return value
+
+
+def solar_assistant_fields(readings):
+    """Readings renamed and re-signed as the old Solar Assistant service fed WeeWX.
+    Fields it never had keep their own names."""
+    out = {}
+    for k, v in readings.items():
+        out[SA_LOOP_NAMES.get(k, k)] = solar_assistant_value(k, v)
+    return out
 
 
 def iso(ts):
@@ -577,6 +620,83 @@ class MqttPublisher(object):
         self.client.disconnect()
 
 
+# ================================================================ All-time ==
+
+# All-time totals, as the old Solar Assistant service worked them out: the
+# daily counters are saved each archive record; the daily summary of each
+# holds that day's maximum (= the day's final total), so the all-time figure
+# is the sum of those maxima, plus today's live counter.
+ALLTIME_COLS = {
+    "generation": "pv_energy_today",
+    "import": "grid_import_today",
+    "export": "grid_export_today",
+    "usage": "load_energy_today",
+    "batt_in": "battery_charge_today",
+    "batt_out": "battery_discharge_today",
+}
+# key -> our live field for today's part
+ALLTIME_TODAY_FIELDS = {
+    "generation": "pv_energy_today",
+    "import": "grid_import_today",
+    "export": "grid_export_today",
+    "usage": "load_energy_today",
+}
+
+
+def start_of_day(ts):
+    try:
+        import weeutil.weeutil
+        return weeutil.weeutil.startOfDay(ts)
+    except ImportError:
+        t = time.localtime(ts)
+        return int(time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1)))
+
+
+def read_alltime(dbm, today, peak_cols):
+    """Past days' totals and peaks from a WeeWX database manager."""
+    daykeys = getattr(dbm, "daykeys", ())
+    days = {}
+    for key, col in ALLTIME_COLS.items():
+        if col not in daykeys:
+            days[key] = {}
+            continue
+        rows = dbm.genSql("SELECT dateTime, max FROM %s_day_%s WHERE dateTime < ? AND max IS NOT NULL"
+                          % (dbm.table_name, col), (today,))
+        days[key] = {int(r[0]): float(r[1]) for r in rows}
+    past = {k: sum(days[k].values()) for k in ("generation", "import", "export")}
+    # Usage: the recorded figure where there is one; otherwise the energy
+    # balance (PV + import + battery out - export - battery in).
+    usage, estimated = 0.0, 0
+    for d in set(days["generation"]) | set(days["import"]) | set(days["export"]):
+        if d in days["usage"]:
+            usage += days["usage"][d]
+        else:
+            bal = (days["generation"].get(d, 0) + days["import"].get(d, 0) + days["batt_out"].get(d, 0)
+                   - days["export"].get(d, 0) - days["batt_in"].get(d, 0))
+            usage += max(bal, 0.0)
+            estimated += 1
+    past["usage"] = usage
+    first = [min(v) for k, v in days.items() if v and k in ("generation", "import", "export", "usage")]
+    past_peaks = {}
+    for which, col in peak_cols.items():
+        past_peaks[which] = None
+        if col in daykeys:
+            row = dbm.getSql("SELECT max, maxtime FROM %s_day_%s WHERE dateTime < ? AND max IS NOT NULL "
+                             "AND maxtime IS NOT NULL ORDER BY max DESC LIMIT 1" % (dbm.table_name, col),
+                             (today,))
+            if row:
+                past_peaks[which] = (float(row[0]), int(row[1]))
+    today_peaks = {}
+    for which, col in peak_cols.items():
+        if col in daykeys:
+            row = dbm.getSql("SELECT max, maxtime FROM %s_day_%s WHERE dateTime = ?"
+                             % (dbm.table_name, col), (today,))
+            if row and row[0] is not None and row[1] is not None:
+                today_peaks[which] = (float(row[0]), int(row[1]))
+    return {"since": min(first) if first else today, "usage_estimated_days": estimated,
+            "past": past, "past_peaks": past_peaks}, today_peaks
+
+
 # ================================================================== Poller ==
 
 class SunsynkPoller(object):
@@ -584,7 +704,7 @@ class SunsynkPoller(object):
 
     def __init__(self, port="/dev/ttyUSB0", modbus_id=1, baudrate=9600,
                  poll_interval=10, stale_after=60, json_path="solar_data.json",
-                 timeout=3, mqtt=None):
+                 timeout=3, mqtt=None, array_watts=None):
         self.port = port
         self.modbus_id = int(modbus_id)
         self.poll_interval = float(poll_interval)
@@ -603,6 +723,9 @@ class SunsynkPoller(object):
         self.running = False
         self.thread = None
         self.mqtt = mqtt
+        self.array_watts = array_watts
+        self.alltime_past = None   # set by the service from the database
+        self.peaks = {k: {"day": None, "power": None, "time": None} for k in ("load", "pv")}
 
     def is_connected(self, now=None):
         return bool(self.last_good) and ((now or time.time()) - self.last_good) <= self.stale_after
@@ -622,8 +745,12 @@ class SunsynkPoller(object):
             ts = self.last_good or time.time()
             total, ok, serial = self.reads_total, self.reads_ok, self.serial
         stamp = iso(ts)
-        data = {topic + "/state": {"value": values[f], "timestamp": stamp}
+        data = {topic + "/state": {"value": solar_assistant_value(f, values[f]), "timestamp": stamp}
                 for f, topic in TOPIC_MAP.items() if f in values}
+        with self.lock:
+            alltime = self._alltime_block(values)
+            today_peak = self._peak_block("load")
+            today_pv_peak = self._peak_block("pv")
         return {
             "last_updated": stamp,
             "connected": connected,
@@ -632,8 +759,74 @@ class SunsynkPoller(object):
             "unique_topics": len(data),
             "serial": serial,
             "source": "weewx-sunsynk %s %s id %d" % (VERSION, self.port, self.modbus_id),
+            "alltime": alltime,
+            "today_peak": today_peak,
+            "today_pv_peak": today_pv_peak,
             "data": data,
         }
+
+    # ---------------------------------------------------- peaks / all-time --
+    # The same "alltime", "today_peak" and "today_pv_peak" blocks the old
+    # Solar Assistant service wrote (DivumWX's All Time and Peak rows).
+
+    def _peak_candidate(self, which, power, when):
+        """Keep `power` (W) at `when` if it beats today's peak. Lock held."""
+        day = start_of_day(when)
+        pk = self.peaks[which]
+        if pk["day"] != day:
+            if pk["day"] is not None and day < pk["day"]:
+                return
+            pk = self.peaks[which] = {"day": day, "power": None, "time": None}
+        if power is not None and (pk["power"] is None or power > pk["power"]):
+            pk["power"] = power
+            pk["time"] = int(when)
+
+    def _efficiency(self, power):
+        if power is None or not self.array_watts:
+            return None
+        return round(power / self.array_watts * 100, 1)
+
+    def _peak_block(self, which):
+        """Today's peak, or None. Lock held."""
+        pk = self.peaks[which]
+        if pk["power"] is None or pk["day"] != start_of_day(time.time()):
+            return None
+        out = {"power": round(pk["power"]), "time": pk["time"]}
+        if which == "pv":
+            out["efficiency"] = self._efficiency(pk["power"])
+        return out
+
+    def _alltime_block(self, values):
+        """Past days from the database + today's live counters. Lock held."""
+        if not self.alltime_past:
+            return None
+        out = {"since": self.alltime_past["since"],
+               "usage_estimated_days": self.alltime_past["usage_estimated_days"]}
+        for key, field in ALLTIME_TODAY_FIELDS.items():
+            today = values.get(field) if self.is_connected() else None
+            try:
+                today = float(today)
+            except (TypeError, ValueError):
+                today = 0.0
+            out[key] = round(self.alltime_past["past"].get(key, 0.0) + today, 2)
+        for which, prefix in (("load", "peak_"), ("pv", "pv_peak_")):
+            best = self.alltime_past.get("past_peaks", {}).get(which)
+            tp = self._peak_block(which)
+            if tp and (best is None or tp["power"] > best[0]):
+                best = (tp["power"], tp["time"])
+            out[prefix + "power"] = round(best[0]) if best else None
+            out[prefix + "time"] = best[1] if best else None
+            if which == "pv":
+                out["pv_peak_efficiency"] = self._efficiency(best[0]) if best else None
+        return out
+
+    def set_alltime_past(self, alltime_past):
+        with self.lock:
+            self.alltime_past = alltime_past
+
+    def seed_peak(self, which, power, when):
+        with self.lock:
+            self._peak_candidate(which, power, when)
 
     def poll_once(self):
         self.reads_total += 1
@@ -644,10 +837,13 @@ class SunsynkPoller(object):
                 self.serial = read_serial_number(self.client, self.modbus_id)
                 log.info("inverter serial %s on %s id %d", self.serial, self.port, self.modbus_id)
             data = read_inverter(self.client, self.modbus_id)
+            now = time.time()
             with self.lock:
                 self.latest = data
-                self.last_good = time.time()
+                self.last_good = now
                 self.reads_ok += 1
+                self._peak_candidate("load", data.get("load_power"), now)   # total load
+                self._peak_candidate("pv", data.get("pv_power"), now)
             if self.failures:
                 log.info("inverter reads recovered after %d failures", self.failures)
             self.failures = 0
@@ -744,6 +940,15 @@ class SunsynkModbusService(StdService):
                 weewx.units.obs_group_dict.setdefault(f, group)
 
         self.loop_fields = to_list(c.get("loop_fields"))
+        self.field_names = str(c.get("field_names", "native")).strip().lower()
+        if self.field_names not in ("native", "solar_assistant"):
+            log.warning("field_names = %s not understood; using native", self.field_names)
+            self.field_names = "native"
+        self.config_dict = config_dict
+        self.alltime_binding = c.get("alltime_binding", "auto")
+        # Peak total load is saved under a different name in each naming scheme
+        self.peak_cols = {"load": "load_power_non_essential" if self.field_names == "solar_assistant"
+                          else "load_power", "pv": "pv_power"}
         mqtt_pub = self.make_mqtt(c.get("MQTT", {}))
         self.poller = SunsynkPoller(
             port=c.get("port", "/dev/ttyUSB0"),
@@ -754,11 +959,61 @@ class SunsynkModbusService(StdService):
             json_path=json_path,
             timeout=float(c.get("timeout", 3)),
             mqtt=mqtt_pub,
+            array_watts=self.array_watts(config_dict, c),
         )
+        self.update_alltime()
         self.poller.start()
         if to_bool(c.get("update_loop"), True):
             self.bind(weewx.NEW_LOOP_PACKET, self.new_loop_packet)
-        log.info("weewx-sunsynk %s started", VERSION)
+        self.bind(weewx.NEW_ARCHIVE_RECORD, self.new_archive_record)
+        log.info("weewx-sunsynk %s started (field names: %s)", VERSION, self.field_names)
+
+    @staticmethod
+    def array_watts(config_dict, c):
+        """Rated PV array watts: [SunsynkModbus] solar_array_watts, else
+        [DivumWXCards] solar_array_watts (as the DivumWX solar cards use)."""
+        for raw in (c.get("solar_array_watts"),
+                    config_dict.get("DivumWXCards", {}).get("solar_array_watts")):
+            try:
+                w = float(str(raw or "").strip().rstrip("Ww"))
+            except ValueError:
+                continue
+            if w > 0:
+                return w
+        return None
+
+    def _alltime_manager(self):
+        binding = self.alltime_binding
+        if binding == "auto":
+            binding = "wx_binding"
+            try:
+                from user.divumwx import extras_database_exists, EXTRAS_BINDING
+                if extras_database_exists(self.config_dict):
+                    binding = EXTRAS_BINDING
+            except Exception:
+                pass
+        return binding, self.engine.db_binder.get_manager(binding)
+
+    def update_alltime(self):
+        """Runs in WeeWX's main thread (start-up and each archive record),
+        where the engine's database managers may be used."""
+        try:
+            binding, dbm = self._alltime_manager()
+            today = start_of_day(time.time())
+            past, today_peaks = read_alltime(dbm, today, self.peak_cols)
+            self.poller.set_alltime_past(past)
+            for which, (power, when) in today_peaks.items():
+                self.poller.seed_peak(which, power, when)
+            if not getattr(self, "_alltime_logged", False):
+                self._alltime_logged = True
+                log.info("all-time totals from %s since %s: %s", binding,
+                         time.strftime("%Y-%m-%d", time.localtime(past["since"])),
+                         ", ".join("%s %.1f kWh" % kv for kv in sorted(past["past"].items())))
+        except Exception as e:
+            log.warning("all-time totals unavailable: %s", e)
+
+    def new_archive_record(self, event):
+        self.update_alltime()
 
     @staticmethod
     def make_mqtt(m):
@@ -790,6 +1045,10 @@ class SunsynkModbusService(StdService):
     def new_loop_packet(self, event):
         packet = event.packet
         readings = self.poller.fresh_readings()
+        if self.field_names == "solar_assistant":
+            # As the old Solar Assistant service: its names, meanings and signs,
+            # temperatures in plain degC (DivumWX's extras columns have no unit group)
+            readings = solar_assistant_fields(readings)
         if self.loop_fields is not None:
             readings = {k: v for k, v in readings.items() if k in self.loop_fields}
         target = packet.get("usUnits")

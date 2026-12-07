@@ -39,10 +39,49 @@ installer adds this section with sensible defaults.
 | `stale_after` | `60` | Seconds without a successful read before data counts as stale: `connected` becomes `false` and LOOP packets stop receiving values. |
 | `json_path` | `HTML_ROOT/jsondata/solar_data.json` | Where to write the JSON file. Set to `none` to disable the file. The folder is created if missing and must be writable by the WeeWX user. |
 | `update_loop` | `true` | Add readings to WeeWX LOOP packets. |
-| `loop_fields` | all numeric fields | Comma-separated list to limit which readings go into LOOP packets. |
+| `loop_fields` | all numeric fields | Comma-separated list to limit which readings go into LOOP packets (names as they appear in the packet). |
+| `field_names` | `native` | `native`: this project's names (see [registers.md](registers.md)). `solar_assistant`: the names, meanings and signs the old Solar Assistant MQTT service used, so an existing DivumWX extras database carries on seamlessly. See below. |
+| `solar_array_watts` | from `[DivumWXCards]` | Rated PV array watts, for the peak-efficiency figures. |
+| `alltime_binding` | `auto` | Database for the all-time totals: DivumWX's extras database if present, else `wx_binding`. Or name a binding. |
+| `log_pymodbus` | `false` | `true` shows pymodbus's byte-level debug output (very verbose). |
 
 Polling runs in its own thread, so a slow or absent inverter never delays
 WeeWX's own loop.
+
+## Moving from the Solar Assistant MQTT service (DivumWX)
+
+If you used DivumWX's `solar_assistant_mqtt` service before, its readings are
+saved in DivumWX's **extras database** under its own names. Set
+
+```ini
+[SunsynkModbus]
+    field_names = solar_assistant
+```
+
+and weewx-sunsynk feeds WeeWX exactly as that service did, so your solar
+charts and *All Time* figures carry on without a gap:
+
+| Old service / extras column | Meaning | weewx-sunsynk native name |
+|---|---|---|
+| `pv_power_1`, `pv_power_2` | PV string power | `pv1_power`, `pv2_power` |
+| `pv_voltage_1/2`, `pv_current_1/2` | PV string voltage, current | `pv1_voltage` … `pv2_current` |
+| `battery_temp` | battery °C (stored as °C, no conversion) | `battery_temperature` |
+| `inverter_temp` | inverter °C (as above) | `dc_temperature` |
+| `grid_power_ct`, `grid_power_ld` | CT and inverter-port grid power | `grid_ct_power`, `grid_ld_power` |
+| `load_power` | **grid-side** circuit (e.g. EV charger) | `load_power_non_essential` |
+| `load_power_non_essential` | **total** load | `load_power` |
+| `battery_power`, `battery_current` | **+ charging** / − discharging | same names, sign reversed |
+| everything else (`pv_power`, `battery_soc`, `grid_power`, `*_today`, …) | unchanged | same |
+
+Fields the old service never had (lifetime totals, `grid_import_power`,
+`grid_connected`, …) keep their native names. Two of them, `grid_import_total`
+and `battery_discharge_total`, already have columns in the extras database
+and start filling in.
+
+Then remove `user.solar_assistant_mqtt.SolarAssistantMQTT` from
+`data_services`. weewx-sunsynk writes the same `solar_data.json`, including the
+`alltime`, `today_peak` and `today_pv_peak` blocks (see
+[json-format.md](json-format.md)), so the two must not run together.
 
 ## MQTT and Home Assistant
 

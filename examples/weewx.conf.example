@@ -16,6 +16,10 @@
     json_path = /var/www/html/divumwx/jsondata/solar_data.json
     # Add readings to LOOP packets
     update_loop = true
+    # native, or solar_assistant to carry on from DivumWX's Solar Assistant service
+    field_names = native
+    # Rated PV array watts for peak efficiency (default: [DivumWXCards] solar_array_watts)
+    # solar_array_watts = 4050
     # Optional: only these fields go into LOOP packets
     # loop_fields = pv_power, battery_soc, battery_power, grid_power, load_power, pv_energy_today
 

@@ -1,131 +1,153 @@
 {
-  "last_updated": "2026-12-06T10:52:47+00:00",
+  "last_updated": "2026-12-07T19:00:06+00:00",
   "connected": true,
-  "message_count": 34,
-  "packet_count": 34,
+  "message_count": 47,
+  "packet_count": 47,
   "unique_topics": 30,
   "serial": "2207123456",
-  "source": "weewx-sunsynk 1.2.0 /dev/ttyUSB0 id 1",
+  "source": "weewx-sunsynk 1.3.0 /dev/ttyUSB0 id 1",
+  "alltime": {
+    "since": 1796342400,
+    "usage_estimated_days": 1,
+    "generation": 42.8,
+    "import": 19.1,
+    "export": 9.5,
+    "usage": 47.6,
+    "peak_power": 4100,
+    "peak_time": 1796475600,
+    "pv_peak_power": 3600,
+    "pv_peak_time": 1796475600,
+    "pv_peak_efficiency": 88.9
+  },
+  "today_peak": {
+    "power": 910,
+    "time": 1796669868
+  },
+  "today_pv_peak": {
+    "power": 2300,
+    "time": 1796669868,
+    "efficiency": 56.8
+  },
   "data": {
     "solar_assistant/inverter_1/pv_power/state": {
       "value": 2300,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/inverter_1/pv_power_1/state": {
       "value": 1500,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/inverter_1/pv_power_2/state": {
       "value": 800,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/inverter_1/pv_voltage_1/state": {
       "value": 380.1,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/inverter_1/pv_current_1/state": {
       "value": 4.2,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/inverter_1/pv_voltage_2/state": {
       "value": 0.0,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/inverter_1/pv_current_2/state": {
       "value": 0.0,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/inverter_1/grid_power/state": {
       "value": -350,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/inverter_1/grid_power_ct/state": {
       "value": -340,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/inverter_1/grid_voltage/state": {
       "value": 241.2,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/inverter_1/grid_frequency/state": {
       "value": 50.01,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/inverter_1/load_power_essential/state": {
       "value": 900,
-      "timestamp": "2026-12-06T10:52:47+00:00"
-    },
-    "solar_assistant/inverter_1/load_power_non-essential/state": {
-      "value": 860,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/inverter_1/load_power/state": {
-      "value": 1760,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "value": 10,
+      "timestamp": "2026-12-07T19:00:06+00:00"
+    },
+    "solar_assistant/inverter_1/load_power_non-essential/state": {
+      "value": 910,
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/inverter_1/inverter_power/state": {
       "value": 1200,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/inverter_1/battery_voltage/state": {
       "value": 52.3,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/inverter_1/battery_current/state": {
-      "value": -25.0,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "value": 25.0,
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/inverter_1/temperature/state": {
       "value": 35.0,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/inverter_1/ac_temperature/state": {
       "value": 40.0,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/inverter_1/device_mode/state": {
       "value": "Normal",
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/inverter_1/work_mode/state": {
       "value": "Zero export to CT",
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/total/battery_power/state": {
-      "value": -1300,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "value": 1300,
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/total/battery_state_of_charge/state": {
       "value": 76,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/total/battery_temperature/state": {
       "value": 21.5,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/total/battery_energy_in/state": {
       "value": 5.2,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/total/battery_energy_out/state": {
       "value": 1.8,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/total/grid_energy_in/state": {
       "value": 4.1,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/total/grid_energy_out/state": {
       "value": 3.5,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/total/load_energy/state": {
       "value": 9.6,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     },
     "solar_assistant/total/pv_energy/state": {
       "value": 12.3,
-      "timestamp": "2026-12-06T10:52:47+00:00"
+      "timestamp": "2026-12-07T19:00:06+00:00"
     }
   }
 }
