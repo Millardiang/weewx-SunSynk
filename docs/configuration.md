@@ -89,6 +89,20 @@ The optional `[[Control]]` subsection (off by default) adds a Battery mode
 control in Home Assistant. It is the only part of the extension that writes to
 the inverter. See **[control.md](control.md)**.
 
+## EV charger data
+
+The optional `[[EV]]` subsection (off by default, needs `[[MQTT]]`) takes EV
+charger readings from MQTT and can split the load into house and car:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `enable` | `false` | turn the EV feed on |
+| `topic` | `<prefix>/ev/state` | MQTT topic to listen on |
+| `stale_after` | `180` | seconds without a message before falling back to the inverter's figures |
+| `load_includes_ev` | `false` | `true` if the inverter's load includes the car (CT before the split) |
+
+See **[ev.md](ev.md)**.
+
 ## MQTT and Home Assistant
 
 The `[[MQTT]]` subsection publishes every reading to an MQTT broker and,

@@ -10,7 +10,9 @@
 #
 # Logic (re-checked on every change, at 23:30 / 05:30, and every 5 minutes):
 #   23:30-05:30            -> Normal   (the inverter's own overnight program
-#                                       already grid-charges to 100 %)
+#                                       already grid-charges to 100 %). Decided
+#                                       by the clock: the dispatching sensor may
+#                                       be off in this window, which is fine.
 #   Octopus dispatching on -> Hold + grid charge  (cheap slot outside the
 #                                       night window: whole house is cheap)
 #   Hypervolt charging     -> Hold     (a boost at peak rate: don't let the
@@ -42,7 +44,7 @@ variables:
   hhmm: "{{ now().strftime('%H:%M') }}"
   overnight: "{{ hhmm >= '23:30' or hhmm < '05:30' }}"
   cheap: "{{ is_state(dispatching, 'on') }}"
-  charging: "{{ is_state(readiness, 'Charging') }}"
+  charging: "{{ states(readiness) | lower == 'charging' }}"
   target: "{% if overnight %}Normal{% elif cheap %}Hold + grid charge{% elif charging %}Hold{% else %}Normal{% endif %}"
 conditions:
   - condition: template

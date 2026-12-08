@@ -136,6 +136,13 @@ Efficiency* rows read:
 * Each block is `null` until there's something to show (e.g. no PV peak
   before sunrise).
 
+## EV block
+
+With `[[EV]]` enabled, an `ev` object holds the latest charger reading
+(`charging`, `power` W, `session_energy` kWh, `current`, `voltage`, `cars`,
+`last_updated`, `connected`). It is `null` when `[[EV]]` is off or no message has
+arrived since start-up. See [ev.md](ev.md).
+
 ## Reading it
 
 ### PHP

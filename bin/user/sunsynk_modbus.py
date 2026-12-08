@@ -67,7 +67,7 @@ except ImportError:  # allows standalone testing without WeeWX
     weewx = None
     StdService = object
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 log = logging.getLogger(__name__)
 
 
@@ -168,7 +168,7 @@ def decode(r):
 # system are registered, plus temperatures (converted per packet). Energy
 # fields (*_today, *_total) stay unregistered raw kWh (group_energy is Wh).
 OBS_GROUPS = {
-    "group_power": ("pv1_power", "pv2_power", "pv_power", "grid_power", "grid_ct_power",
+    "group_power": ("pv1_power", "pv2_power", "pv_power", "grid_power", "grid_ct_power", "ev_power",
                     "grid_import_power", "grid_export_power",
                     "grid_ld_power", "inverter_power", "load_power_essential",
                     "load_power_non_essential", "load_power", "battery_power"),
@@ -521,6 +521,7 @@ class MqttPublisher(object):
         self._discovery_needed = True
         self._serial = None
         self.control = None                         # BatteryControl, when enabled
+        self.ev = None                              # EVFeed, when enabled
         self.command_topic = self.prefix + "/battery_mode/set"
         # migration of 1.1.0's per-entity discovery topics (done once per run)
         self._legacy_checked = False
@@ -546,6 +547,8 @@ class MqttPublisher(object):
         self._discovery_needed = True
         if self.control:
             client.subscribe(self.command_topic, qos=1)
+        if self.ev:
+            client.subscribe(self.ev.topic, qos=0)
         if self.ha_discovery:
             client.subscribe(self.discovery_prefix + "/status", qos=1)
             if self._legacy_filter and not self._legacy_checked:
@@ -553,6 +556,12 @@ class MqttPublisher(object):
                 self._legacy_sub_at = time.time()
 
     def _on_message(self, client, userdata, msg):
+        if self.ev and msg.topic == self.ev.topic:
+            if msg.retain:
+                return            # a retained message may be old; wait for a live one
+            if msg.payload.strip():
+                self.ev.update(msg.payload)
+            return
         if self.control and msg.topic == self.command_topic:
             if not msg.payload.strip():
                 pass                      # empty payload (e.g. a retained message being cleared)
@@ -646,6 +655,104 @@ class MqttPublisher(object):
             pass
         self.client.loop_stop()
         self.client.disconnect()
+
+# ====================================================================== EV ==
+#
+# Optional EV charger data, published by Home Assistant (or anything else) as
+# JSON on an MQTT topic (default <prefix>/ev/state), e.g.
+#   {"charging": true, "power": 7900, "session_energy": 12.3,
+#    "current": 32.1, "voltage": 245, "cars": [{"name": "Kia", "soc": 64}]}
+# power W, session_energy kWh, current A, voltage V; everything optional.
+#
+# With load_includes_ev = true (the CT clamp sits before the split to the
+# charger, so the inverter's load figure includes the car), the charger's
+# power is used to split the load:
+#   load_power_non_essential = EV power
+#   load_power_essential     = inverter load - EV power
+#   load_power (total)       = inverter load, unchanged
+# Only fresh data is used: after stale_after seconds without a message the
+# readings fall back to the inverter's own figures.
+
+EV_NUMBERS = {"power": "ev_power", "session_energy": "ev_session_energy",
+              "current": "ev_current", "voltage": "ev_voltage"}
+EV_CAR_KEYS = ("name", "soc", "range", "plugged", "charging", "target_soc", "ready_by")
+
+
+def _num(v):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if f == f and abs(f) < 1e9 else None   # drop NaN / absurd
+
+
+class EVFeed(object):
+    def __init__(self, topic, stale_after=180, load_includes_ev=False):
+        self.topic = topic
+        self.stale_after = float(stale_after)
+        self.load_includes_ev = bool(load_includes_ev)
+        self.lock = threading.Lock()
+        self.data = None
+        self.received = 0.0
+
+    def update(self, payload):
+        try:
+            raw = json.loads(payload)
+            if not isinstance(raw, dict):
+                raise ValueError("not a JSON object")
+        except ValueError as e:
+            log.warning("ev: ignoring bad message on %s: %s", self.topic, e)
+            return
+        d = {"charging": bool(raw.get("charging"))}
+        for k in EV_NUMBERS:
+            v = _num(raw.get(k))
+            if v is not None:
+                d[k] = v
+        cars = []
+        for car in (raw.get("cars") or [])[:4]:
+            if isinstance(car, dict):
+                cars.append({k: car[k] for k in EV_CAR_KEYS
+                             if k in car and isinstance(car[k], (str, int, float, bool, type(None)))})
+        d["cars"] = cars
+        with self.lock:
+            first = self.data is None
+            self.data, self.received = d, time.time()
+        if first:
+            log.info("ev: first EV data received on %s", self.topic)
+
+    def fresh(self):
+        with self.lock:
+            if self.data and time.time() - self.received <= self.stale_after:
+                return dict(self.data)
+        return None
+
+    def apply(self, readings):
+        """Add ev_* readings and, if configured, split the load. Returns a new dict."""
+        d = self.fresh()
+        out = dict(readings)
+        if d is None:
+            return out
+        power = d.get("power", 0.0) if d.get("charging") or d.get("power") else 0.0
+        out["ev_power"] = round(power)
+        out["ev_charging"] = d["charging"]
+        if "session_energy" in d:
+            out["ev_session_energy"] = round(d["session_energy"], 2)
+        if self.load_includes_ev and "load_power" in out:
+            total = out["load_power"]
+            ev = min(max(0, round(power)), max(0, total))
+            out["load_power_non_essential"] = ev
+            out["load_power_essential"] = total - ev
+        return out
+
+    def block(self):
+        with self.lock:
+            d, t = (dict(self.data) if self.data else None), self.received
+        if d is None:
+            return None
+        d["last_updated"] = iso(t)
+        d["connected"] = time.time() - t <= self.stale_after
+        return d
+
 
 # ================================================================= Control ==
 #
@@ -941,7 +1048,7 @@ class SunsynkPoller(object):
 
     def __init__(self, port="/dev/ttyUSB0", modbus_id=1, baudrate=9600,
                  poll_interval=10, stale_after=60, json_path="solar_data.json",
-                 timeout=3, mqtt=None, array_watts=None, control=None):
+                 timeout=3, mqtt=None, array_watts=None, control=None, ev=None):
         self.port = port
         self.modbus_id = int(modbus_id)
         self.poll_interval = float(poll_interval)
@@ -960,6 +1067,9 @@ class SunsynkPoller(object):
         self.running = False
         self.thread = None
         self.mqtt = mqtt
+        self.ev = ev
+        if mqtt is not None and ev is not None:
+            mqtt.ev = ev
         self.control = control
         if mqtt is not None and control is not None:
             mqtt.control = control
@@ -1002,6 +1112,7 @@ class SunsynkPoller(object):
             "alltime": alltime,
             "today_peak": today_peak,
             "today_pv_peak": today_pv_peak,
+            "ev": self.ev.block() if self.ev else None,
             "data": data,
         }
 
@@ -1077,6 +1188,8 @@ class SunsynkPoller(object):
                 self.serial = read_serial_number(self.client, self.modbus_id)
                 log.info("inverter serial %s on %s id %d", self.serial, self.port, self.modbus_id)
             data = read_inverter(self.client, self.modbus_id)
+            if self.ev:
+                data = self.ev.apply(data)
             now = time.time()
             with self.lock:
                 self.latest = data
@@ -1196,6 +1309,7 @@ class SunsynkModbusService(StdService):
                           else "load_power", "pv": "pv_power"}
         mqtt_pub = self.make_mqtt(c.get("MQTT", {}))
         control = self.make_control(c.get("Control", {}), mqtt_pub, config_dict)
+        ev = self.make_ev(c.get("EV", {}), mqtt_pub)
         self.poller = SunsynkPoller(
             port=c.get("port", "/dev/ttyUSB0"),
             modbus_id=int(c.get("modbus_id", 1)),
@@ -1207,6 +1321,7 @@ class SunsynkModbusService(StdService):
             mqtt=mqtt_pub,
             array_watts=self.array_watts(config_dict, c),
             control=control,
+            ev=ev,
         )
         self.update_alltime()
         self.poller.start()
@@ -1261,6 +1376,20 @@ class SunsynkModbusService(StdService):
 
     def new_archive_record(self, event):
         self.update_alltime()
+
+    @staticmethod
+    def make_ev(e, mqtt_pub):
+        if not to_bool(e.get("enable"), False):
+            return None
+        if mqtt_pub is None:
+            log.error("ev: [[EV]] needs [[MQTT]] enabled; EV data is OFF")
+            return None
+        topic = e.get("topic") or (mqtt_pub.prefix + "/ev/state")
+        feed = EVFeed(topic, stale_after=float(e.get("stale_after", 180)),
+                      load_includes_ev=to_bool(e.get("load_includes_ev"), False))
+        log.info("ev: ENABLED, listening on %s (load_includes_ev=%s, stale after %ss)",
+                 topic, feed.load_includes_ev, int(feed.stale_after))
+        return feed
 
     @staticmethod
     def make_control(k, mqtt_pub, config_dict):

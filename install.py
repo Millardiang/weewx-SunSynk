@@ -8,7 +8,7 @@
 
 from weecfg.extension import ExtensionInstaller
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 
 # Daily energy counters reset at midnight on the inverter; when WeeWX builds an
 # archive record from LOOP packets it should keep the latest value, not average.
@@ -28,6 +28,7 @@ class SunsynkInstaller(ExtensionInstaller):
     def __init__(self):
         accumulator = {f: {"extractor": "last"} for f in ENERGY_FIELDS}
         accumulator["battery_soc"] = {"extractor": "last"}
+        accumulator["ev_session_energy"] = {"extractor": "last"}
         super(SunsynkInstaller, self).__init__(
             version=VERSION,
             name="sunsynk",
@@ -64,6 +65,11 @@ class SunsynkInstaller(ExtensionInstaller):
                         "max_hold_hours": "8",
                         "mqtt_timeout_minutes": "10",
                         "grid_charge_soc": "100",
+                    },
+                    "EV": {
+                        "enable": "false",
+                        "stale_after": "180",
+                        "load_includes_ev": "false",
                     },
                 },
                 "Accumulator": accumulator,

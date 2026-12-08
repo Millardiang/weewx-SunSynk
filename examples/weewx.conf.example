@@ -43,8 +43,15 @@
         max_hold_hours = 8
         mqtt_timeout_minutes = 10
         grid_charge_soc = 100
+    [[EV]]
+        # EV charger data from Home Assistant over MQTT (docs/ev.md)
+        enable = false
+        stale_after = 180
+        load_includes_ev = false
 
 [Accumulator]
+    [[ev_session_energy]]
+        extractor = last
     # Daily counters: keep the latest value in each archive record
     [[pv_energy_today]]
         extractor = last

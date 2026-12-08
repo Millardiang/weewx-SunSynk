@@ -1,0 +1,63 @@
+# Home Assistant automation: publish the EV charger's readings for weewx-sunsynk
+#
+# weewx-sunsynk 1.5.0+ listens on <prefix>/ev/state (default sunsynk/ev/state)
+# when [[EV]] is enabled. This automation sends one JSON message whenever the
+# charger's readings change and at least once a minute, so weewx-sunsynk can
+# tell live data from stale (it falls back after stale_after, default 180 s).
+#
+# Written for a Hypervolt Home 2.0 with the gndean Hypervolt integration.
+# Change the four entity ids under `variables` to match yours
+# (Settings > Devices & services > Hypervolt > your charger > entities).
+# Any charger works: power in W or kW, session energy in Wh or kWh are both
+# converted. Leave a sensor id as it is if you do not have it; missing values
+# are simply left out.
+#
+# Paste into Settings > Automations & scenes > Create automation > ... > Edit in YAML.
+
+alias: "Sunsynk: publish EV charger data"
+description: "Sends EV charging power and session energy to weewx-sunsynk over MQTT"
+mode: single
+max_exceeded: silent
+triggers:
+  - trigger: state
+    entity_id:
+      - switch.garage_hypervolt_109887409047422_hypervolt_charging
+      - sensor.garage_hypervolt_109887409047422_hypervolt_ev_power
+      - sensor.garage_hypervolt_109887409047422_hypervolt_session_energy
+  - trigger: time_pattern
+    minutes: "/1"
+  - trigger: homeassistant
+    event: start
+variables:
+  charger: switch.garage_hypervolt_109887409047422_hypervolt_charging
+  power_sensor: sensor.garage_hypervolt_109887409047422_hypervolt_ev_power
+  energy_sensor: sensor.garage_hypervolt_109887409047422_hypervolt_session_energy
+  current_sensor: sensor.garage_hypervolt_109887409047422_hypervolt_charger_current
+  voltage_sensor: sensor.garage_hypervolt_109887409047422_hypervolt_voltage
+  payload: >-
+    {%- set ns = namespace(d={'charging': is_state(charger, 'on')}) -%}
+    {%- set p = states(power_sensor) | float(none) -%}
+    {%- if p is not none -%}
+      {%- if state_attr(power_sensor, 'unit_of_measurement') == 'kW' -%}{%- set p = p * 1000 -%}{%- endif -%}
+      {%- set ns.d = dict(ns.d, power=(p | round(0)) if is_state(charger, 'on') else 0) -%}
+    {%- endif -%}
+    {%- set e = states(energy_sensor) | float(none) -%}
+    {%- if e is not none -%}
+      {%- if state_attr(energy_sensor, 'unit_of_measurement') == 'Wh' -%}{%- set e = e / 1000 -%}{%- endif -%}
+      {%- set ns.d = dict(ns.d, session_energy=(e | round(3))) -%}
+    {%- endif -%}
+    {%- set a = states(current_sensor) | float(none) -%}
+    {%- if a is not none -%}{%- set ns.d = dict(ns.d, current=(a | round(1))) -%}{%- endif -%}
+    {%- set v = states(voltage_sensor) | float(none) -%}
+    {%- if v is not none -%}{%- set ns.d = dict(ns.d, voltage=(v | round(0))) -%}{%- endif -%}
+    {{ ns.d | to_json }}
+conditions:
+  - condition: template
+    value_template: "{{ states(charger) not in ['unavailable', 'unknown'] }}"
+actions:
+  - action: mqtt.publish
+    data:
+      topic: sunsynk/ev/state
+      payload: "{{ payload }}"
+      qos: 0
+      retain: false

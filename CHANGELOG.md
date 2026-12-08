@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.5.0 - 2026-12-08
+
+* **Optional EV charger data** (`[[EV]]`, off by default, needs `[[MQTT]]`): reads
+  JSON from `<prefix>/ev/state`, normally sent by Home Assistant. Adds an `ev`
+  block to `solar_data.json` and `ev_power` / `ev_session_energy` to LOOP packets.
+* With `load_includes_ev = true` (CT clamp before the split to the charger), the
+  house load is split into house and car: non-essential = EV power, essential =
+  inverter load − EV power, total unchanged. Falls back to the inverter's own
+  figures after `stale_after` seconds without data; ignores retained messages.
+* Example Home Assistant automation that publishes Hypervolt readings
+  (`examples/ha-automation-ev-publish.yaml`)
+* New docs/ev.md
+
 ## 1.4.0 - 2026-12-07
 
 * **Optional Battery mode control** (`[[Control]]`, off by default): a Home Assistant
@@ -20,7 +33,7 @@
   **total** load, `load_power` the grid-side circuit, and battery power and current are
   **+ charging / − discharging**. Before, the DivumWX Inverter box showed 0 W, the
   Non-Essential box showed the total, and a discharging battery showed as "Charging".
-  Checked against a real SUN-5K-SG01LP1 and the DivumWX card code.
+  Checked against the author's own inverter and the DivumWX card code.
 * New `alltime`, `today_peak` and `today_pv_peak` blocks in `solar_data.json`, worked out
   as DivumWX's Solar Assistant MQTT service did (DivumWX All Time / Peak rows)
 * New `field_names = solar_assistant`: LOOP fields with the old service's names, meanings
@@ -31,7 +44,7 @@
 
 * Fix: non-essential load (and so total `load_power`) is now CT (172) minus the
   inverter's grid port (169). Register 167 gave a phantom ~290 W on a real
-  SUN-5K-SG01LP1 with the EV charger idle. Checked against the inverter's own display.
+  inverter with the EV charger idle. Checked against the inverter's own display.
 * pymodbus byte-level DEBUG logging is silenced even when WeeWX `debug = 1`
   (set `log_pymodbus = true` in `[SunsynkModbus]` to see it)
 

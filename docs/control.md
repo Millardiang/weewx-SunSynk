@@ -83,14 +83,18 @@ and Home Assistant gets **select.sunsynk_battery_mode** on the inverter device.
 
 ## Automating it (Intelligent Octopus Go + Hypervolt)
 
-Install from HACS:
+Install from **Settings → Marketplace** (Home Assistant 2026.11 and later; HACS on
+older versions):
 
-* **Octopus Energy** (BottlecapDave): provides
-  `binary_sensor.octopus_energy_<account>_intelligent_dispatching`, which is on
-  whenever electricity is at the cheap rate, including Octopus's extra slots.
+* **Octopus Energy** (BottlecapDave): provides an
+  `..._intelligent_dispatching` binary sensor that is on during Octopus's
+  scheduled smart-charge slots (the ones that make the whole house cheap). It
+  may stay off during the fixed 23:30-05:30 window; the automation handles that
+  window by the clock, so this doesn't matter. The entity ID may contain an
+  internal device ID rather than your account number.
 * **Hypervolt Charger** (gndean): provides the *Charging Readiness*
   sensor (`Charging` / `Ready` / `Not Ready - Force Stopped`), used to spot a
-  boost charge at peak rate.
+  boost charge at peak rate. The automation compares it case-insensitively.
 
 Then add the automation in
 [`examples/ha-automation-ev-battery.yaml`](../examples/ha-automation-ev-battery.yaml)

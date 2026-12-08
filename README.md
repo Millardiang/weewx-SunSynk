@@ -45,6 +45,9 @@ It does three things:
   grid charge), e.g. to stop the battery feeding an EV. Off by default, with
   an allow-list, saved originals, read-back checks and automatic revert. See
   [docs/control.md](docs/control.md).
+* Optional **EV charger data** from Home Assistant: an `ev` block in
+  `solar_data.json`, `ev_power` in WeeWX, and house / car load split when the CT
+  sees the car. See [docs/ev.md](docs/ev.md).
 * Installs with `weectl extension install`
 
 ## Requirements
@@ -138,6 +141,7 @@ and check the log for `inverter data online`.
 | [docs/configuration.md](docs/configuration.md) | All options, LOOP packets, units, database columns, templates |
 | [docs/home-assistant.md](docs/home-assistant.md) | MQTT and Home Assistant auto-discovery, entities, Energy dashboard, automations |
 | [docs/control.md](docs/control.md) | Optional Battery mode control, safety design, EV / Intelligent Octopus Go automation |
+| [docs/ev.md](docs/ev.md) | Optional EV charger data, house / car load split, Home Assistant publish automation |
 | [docs/json-format.md](docs/json-format.md) | `solar_data.json` structure and topic list, with PHP/JS/Python examples |
 | [docs/registers.md](docs/registers.md) | Modbus register map, scaling and sign conventions |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Common problems and fixes |
